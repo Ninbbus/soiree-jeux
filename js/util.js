@@ -33,6 +33,14 @@ export function shuffle(a) {
   return r;
 }
 
+// Sans chrono : parmi les bonnes réponses, la plus rapide marque 1000, puis 900, 800… (minimum 300).
+export function rankPoints(answers, isCorrect) {
+  const ok = Object.entries(answers || {}).filter(([, a]) => isCorrect(a.v)).sort((x, y) => (x[1].at || 0) - (y[1].at || 0));
+  const pts = {};
+  ok.forEach(([uid], i) => (pts[uid] = Math.max(300, 1000 - 100 * i)));
+  return pts;
+}
+
 // Points standard : 500 si bonne réponse + jusqu'à 500 de bonus selon la vitesse.
 export function speedPoints(answerAt, startedAt, durationS) {
   if (!durationS) return 1000; // sans chrono : 1000 points par bonne réponse

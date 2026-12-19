@@ -197,7 +197,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .cover-wrap { position: relative; display: inline-block; }
 .cover-wrap .letter { position: absolute; top: -.6em; left: -.6em; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
-.cover.big { width: min(24vh, 15vw); height: min(24vh, 15vw); }
+.cover.big { width: min(20vh, 14vw); height: min(20vh, 14vw); }
 .cover.thumb { width: 11vh; height: 11vh; }
 .cover.row { width: 2.6em; height: 2.6em; border-radius: 8px; box-shadow: none; }
 .media { border: 0; border-radius: 12px; width: 100%; }
@@ -236,3 +236,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .opt-btn.done { border-color: color-mix(in srgb, var(--ok) 50%, transparent); }
 .opt-btn:disabled { opacity: .35; cursor: default; }
 .timer-space { height: 10px; margin: .6em 0 1em; }
+
+/* choix de la langue dans le menu */
+.menu-head { display: flex; align-items: center; justify-content: space-between; gap: 1em; flex-wrap: wrap; }
+.menu-head .title { margin: 0; }
+.lang-switch { display: flex; gap: .4em; background: var(--bg2); padding: .3em; border-radius: 99px; border: 1px solid var(--line); }
+.lang { border: 0; background: transparent; padding: .5em 1em; border-radius: 99px; font-weight: 700; color: var(--muted); }
+.lang.on { background: var(--gold); color: #241a00; }

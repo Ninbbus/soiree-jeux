@@ -1,13 +1,15 @@
 // Mini-jeu « Le hit de l'année » : l'animateur choisit une décennie, puis une question par année :
 // quelle chanson sortie cette année-là est la plus écoutée sur Spotify ?
-import { h, fmt, shuffle, speedPoints, countUp, player, cover } from "../util.js";
+import { h, fmt, shuffle, speedPoints, rankPoints, countUp, player, cover } from "../util.js";
 import { ANNEES } from "../content.js";
 
 const L = ["A", "B", "C", "D", "E", "F"];
 export const DECENNIES = [1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020];
 export const decadeLabel = (d) => "années " + (d < 2000 ? String(d).slice(2) : d);
 
-const yearsOf = (d) => Object.keys(ANNEES).map(Number).filter((y) => y >= d && y < d + 10 && (ANNEES[y] || []).length >= 2).sort((a, b) => a - b);
+// Chansons d'une année selon le mode (« fr » = uniquement les chansons françaises).
+const songsOf = (y, langue) => (ANNEES[y] || []).filter((o) => langue !== "fr" || o.fr);
+const yearsOf = (d, langue) => Object.keys(ANNEES).map(Number).filter((y) => y >= d && y < d + 10 && songsOf(y, langue).length >= 2).sort((a, b) => a - b);
 
 export default {
   type: "hitannee",
@@ -15,14 +17,14 @@ export default {
   label: "Hit de l'année",
   defaults: {
     title: "Le hit de l'année",
-    rules: "Pour chaque année de la décennie, 4 chansons sorties cette année-là. Trouve celle qui a le plus d'écoutes sur Spotify.",
+    rules: "Pour chaque année de la décennie, 4 chansons sorties cette année-là. Trouve celle qui a le plus d'écoutes sur Spotify. La première bonne réponse rapporte le plus de points !",
     duration: 0,
     prompt: "Quelle chanson de {annee} est la plus écoutée ?",
   },
 
   // L'animateur choisit une décennie au lancement (menu).
   options(cfg) {
-    return DECENNIES.map((d) => ({ key: String(d), label: decadeLabel(d), n: yearsOf(d).length, opts: { decennie: d } }));
+    return DECENNIES.map((d) => ({ key: String(d), label: decadeLabel(d), n: Math.min(yearsOf(d, cfg.langue).length, cfg.max || 10), opts: { decennie: d } }));
   },
   titleFor(cfg) {
     return cfg.decennie != null ? "Le hit des " + decadeLabel(cfg.decennie) : cfg.title || this.defaults.title;
@@ -33,14 +35,16 @@ export default {
     let years;
     if (cfg.annee) years = [cfg.annee];
     else if (cfg.annees) years = cfg.annees;
-    else if (cfg.decennie != null) years = yearsOf(cfg.decennie);
+    else if (cfg.decennie != null) years = yearsOf(cfg.decennie, cfg.langue);
     else years = Object.keys(ANNEES).map(Number).sort((a, b) => a - b);
-    years = years.filter((y) => (ANNEES[y] || []).length >= 2);
+    years = years.filter((y) => songsOf(y, cfg.langue).length >= 2);
     if (cfg.ordre === "hasard") years = shuffle(years);
     if (cfg.max) years = years.slice(0, cfg.max);
     const prompt = cfg.prompt || this.defaults.prompt;
     return years.map((y) => {
-      const opts = shuffle(ANNEES[y]).slice(0, cfg.choix || 4);
+      // 4 chansons de valeurs différentes (pas d'égalité possible)
+      const opts = [];
+      for (const o of shuffle(songsOf(y, cfg.langue))) if (opts.length < (cfg.choix || 4) && !opts.some((p) => p.value === o.value)) opts.push(o);
       return {
         pub: {
           annee: y,
@@ -56,14 +60,16 @@ export default {
   score(round, answers, ctx) {
     const v = round.secret.values;
     const best = Math.max(...v);
-    const points = {};
+    const good = (x) => { const i = Number(x); return Number.isInteger(i) && v[i] === best; };
+    let points = {};
     const counts = v.map(() => 0);
     for (const [uid, ans] of Object.entries(answers || {})) {
       const i = Number(ans.v);
       if (!Number.isInteger(i) || i < 0 || i >= v.length) continue;
       counts[i]++;
-      if (v[i] === best) points[uid] = speedPoints(ans.at, ctx.startedAt, ctx.duration);
+      if (ctx.duration && v[i] === best) points[uid] = speedPoints(ans.at, ctx.startedAt, ctx.duration);
     }
+    if (!ctx.duration) points = rankPoints(answers, good);
     return { points, reveal: { values: v, best, counts } };
   },
 
@@ -108,7 +114,7 @@ export default {
         h("p", { class: "p-prompt" }, "La plus écoutée ?"),
         h("div", { class: "pgrid" }, pub.opts.map((o, i) =>
           h("button", { class: "choice small-choice opt-" + i, onclick: () => submit(String(i)) },
-            o.img ? h("img", { class: "pcover", src: o.img, alt: "", referrerpolicy: "no-referrer" }) : h("b", {}, L[i]),
+            o.img ? h("img", { class: "pcover", src: o.img, alt: "", referrerpolicy: "no-referrer", onerror: (e) => e.target.remove() }) : h("b", {}, L[i]),
             h("span", {}, o.label), o.sub ? h("small", {}, o.sub) : null))),
       );
     },

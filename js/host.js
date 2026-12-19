@@ -71,19 +71,24 @@ const gameOf = (gi) => GAMES[PLAYLIST[gi].type];
 
 // ------------------------------------------------------------------ Enchaînement des phases
 // Menu : l'animateur choisit le jeu. played = jeux déjà joués, play = compteur de manches.
-const goMenu = () => setState({ phase: "menu", played: state.played || [], play: state.play || 0 });
+const goMenu = () => setState({ phase: "menu", played: state.played || [], play: state.play || 0, langue: state.langue || "mix" });
+const langue = () => state.langue || "mix";
+const withLang = (cfg) => ({ ...cfg, langue: langue() });
+async function setLangue(l) {
+  if (state.phase === "menu" && l !== langue()) await setState({ ...state, langue: l });
+}
 
 // opt : variante choisie au lancement (ex. une décennie) -> { key, opts }
 async function goIntro(gi, opt) {
   const game = gameOf(gi);
-  const cfg = { ...cfgOf(gi), ...(opt ? opt.opts : {}) };
+  const cfg = withLang({ ...cfgOf(gi), ...(opt ? opt.opts : {}) });
   rounds = game.buildRounds(cfg);
   save();
   const key = opt ? `${gi}:${opt.key}` : String(gi);
   const played = [...new Set([...(state.played || []), key])];
   const play = (state.play || 0) + 1;
   await setState({
-    phase: "intro", gi, ri: -1, played, play, opts: opt ? opt.opts : null,
+    phase: "intro", gi, ri: -1, played, play, opts: opt ? opt.opts : null, langue: langue(),
     game: { type: cfg.type, title: game.titleFor ? game.titleFor(cfg) : cfg.title || game.defaults.title, rules: cfg.rules || game.defaults.rules, n: rounds.length, index: play },
     before: { ...scores },
   });
@@ -111,7 +116,7 @@ function showOptions(gi) {
     h("div", { class: "modal-box" },
       h("h2", {}, (g.icon || "") + "  " + (cfg.title || g.defaults.title)),
       h("p", { class: "muted" }, cfg.choisir || "Choisis une décennie"),
-      h("div", { class: "opt-grid" }, g.options(cfg).map((o) =>
+      h("div", { class: "opt-grid" }, g.options(withLang(cfg)).map((o) =>
         h("button", { class: "opt-btn" + (isPlayed(`${gi}:${o.key}`) ? " done" : ""), disabled: !o.n, onclick: () => { close(); pickGame(gi, o); } },
           h("span", { class: "olabel" }, o.label),
           h("small", {}, o.n ? `${o.n} question${o.n > 1 ? "s" : ""}` : "pas encore de contenu"),
@@ -141,7 +146,7 @@ async function goReveal() {
 }
 
 const goScores = () => setState({ ...state, phase: "scores", q: null, reveal: null });
-const goEnd = () => setState({ phase: "end", game: null, played: state.played || [], play: state.play || 0 });
+const goEnd = () => setState({ phase: "end", game: null, played: state.played || [], play: state.play || 0, langue: langue() });
 
 async function next() {
   if (busy) return;
@@ -208,7 +213,7 @@ function render() {
   $("#nplayers").textContent = Object.keys(players).length + " joueur" + (Object.keys(players).length > 1 ? "s" : "");
   renderControls();
 
-  const key = [state.phase, state.gi, state.ri].join("|");
+  const key = [state.phase, state.gi, state.ri, state.phase === "menu" ? state.langue : ""].join("|");
   if (key !== renderedKey) {
     renderedKey = key;
     stage.replaceChildren();
@@ -258,7 +263,11 @@ function menu() {
   stage.append(
     h("div", { class: "menu" },
       h("div", { class: "menu-main" },
-        h("h1", { class: "title" }, "Choisis le prochain jeu"),
+        h("div", { class: "menu-head" },
+          h("h1", { class: "title" }, "Choisis le prochain jeu"),
+          h("div", { class: "lang-switch" },
+            h("button", { class: "lang" + (langue() === "mix" ? " on" : ""), onclick: () => setLangue("mix") }, "🌍 Mix français + international"),
+            h("button", { class: "lang" + (langue() === "fr" ? " on" : ""), onclick: () => setLangue("fr") }, "🇫🇷 100 % français"))),
         h("p", { class: "muted" }, state.play ? `${state.play} manche${state.play > 1 ? "s" : ""} jouée${state.play > 1 ? "s" : ""}` : "Clique sur un jeu pour le lancer."),
         h("div", { class: "games" }, PLAYLIST.map((cfg, gi) => {
           const g = GAMES[cfg.type];
@@ -269,7 +278,7 @@ function menu() {
             done = nDone ? `✓ ${nDone} jouée${nDone > 1 ? "s" : ""}` : null;
           } else {
             let n = 0;
-            try { n = g.buildRounds(cfg).length; } catch {}
+            try { n = g.buildRounds(withLang(cfg)).length; } catch {}
             meta = `${n} question${n > 1 ? "s" : ""}`;
             done = played.includes(String(gi)) ? "✓ joué" : null;
           }
@@ -291,7 +300,7 @@ function menu() {
 function intro() {
   const g = state.game;
   stage.append(h("div", { class: "intro" },
-    h("p", { class: "kicker" }, `Manche ${g.index}`),
+    h("p", { class: "kicker" }, `Manche ${g.index}` + (state.langue === "fr" ? " · 100 % français" : "")),
     h("h1", { class: "title" }, g.title),
     h("p", { class: "rules" }, g.rules),
     h("p", { class: "muted" }, `${g.n} question${g.n > 1 ? "s" : ""}`)));

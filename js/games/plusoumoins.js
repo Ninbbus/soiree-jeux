@@ -1,5 +1,36 @@
 // Mini-jeu « Plus ou moins » : deux titres ou deux artistes, lequel a le plus gros chiffre ?
-import { h, fmt, shuffle, speedPoints, countUp, player, cover } from "../util.js";
+import { h, fmt, shuffle, speedPoints, rankPoints, countUp, player, cover } from "../util.js";
+import { ANNEES, ARTISTES } from "../content.js";
+
+// Paires tirées au hasard dans un catalogue : deux propositions assez proches pour que ce soit dur.
+function makePairs(pool, n) {
+  const used = new Set(), out = [];
+  const who = (o) => o.artistKey || o.label;
+  for (const [lo, hi] of [[1.2, 3], [1.1, 6], [1.01, 1000]]) {
+    for (const a of shuffle(pool)) {
+      if (out.length >= n) break;
+      if (used.has(a)) continue;
+      const cands = pool.filter((b) => b !== a && !used.has(b) && who(b) !== who(a) && b.value !== a.value &&
+        Math.max(a.value, b.value) / Math.min(a.value, b.value) >= lo && Math.max(a.value, b.value) / Math.min(a.value, b.value) <= hi);
+      if (!cands.length) continue;
+      const b = cands[Math.floor(Math.random() * cands.length)];
+      used.add(a); used.add(b);
+      out.push({ a, b });
+    }
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
+function poolOf(cfg) {
+  let pool;
+  if (cfg.source === "titres")
+    pool = Object.entries(ANNEES).flatMap(([y, list]) => list.map((o) => ({ ...o, artistKey: o.sub, sub: `${o.sub} · ${y}` })));
+  else if (cfg.source === "artistes") pool = ARTISTES.map((o) => ({ ...o }));
+  else return null;
+  if (cfg.langue === "fr") pool = pool.filter((o) => o.fr);
+  return pool;
+}
 
 export default {
   type: "plusoumoins",
@@ -7,13 +38,14 @@ export default {
   label: "Plus ou moins",
   defaults: {
     title: "Plus ou moins",
-    rules: "Deux propositions s'affichent. Choisis celle qui a le plus gros chiffre sur Spotify.",
+    rules: "Deux propositions s'affichent. Choisis celle qui a le plus d'écoutes sur Spotify. La première bonne réponse rapporte le plus de points !",
     duration: 0,
   },
 
   // cfg.pairs : [{ a:{label, sub, value, spotify, song, youtube, img}, b:{...} }]   cfg.max : nombre de questions
   buildRounds(cfg) {
-    let pairs = cfg.shuffle === false ? cfg.pairs : shuffle(cfg.pairs);
+    const pool = poolOf(cfg);
+    let pairs = pool ? makePairs(pool, cfg.max || 10) : cfg.shuffle === false ? cfg.pairs : shuffle(cfg.pairs);
     if (cfg.max) pairs = pairs.slice(0, cfg.max);
     return pairs.map((p) => {
       const swap = Math.random() < 0.5; // la bonne réponse n'est pas toujours à gauche
@@ -29,12 +61,14 @@ export default {
   score(round, answers, ctx) {
     const { a, b } = round.secret.values;
     const correct = a === b ? "both" : a > b ? "a" : "b";
-    const points = {};
+    const good = (v) => (v === "a" || v === "b") && (correct === "both" || v === correct);
     const counts = { a: 0, b: 0 };
+    let points = {};
     for (const [uid, ans] of Object.entries(answers || {})) {
       if (ans.v === "a" || ans.v === "b") counts[ans.v]++;
-      if (correct === "both" || ans.v === correct) points[uid] = speedPoints(ans.at, ctx.startedAt, ctx.duration);
+      if (ctx.duration && good(ans.v)) points[uid] = speedPoints(ans.at, ctx.startedAt, ctx.duration);
     }
+    if (!ctx.duration) points = rankPoints(answers, good);
     return { points, reveal: { correct, values: round.secret.values, counts } };
   },
 
@@ -66,7 +100,7 @@ export default {
   player: {
     question(el, pub, submit) {
       const btn = (k, o) => h("button", { class: "choice choice-" + k, onclick: () => submit(k) },
-        o.img ? h("img", { class: "pcover", src: o.img, alt: "", referrerpolicy: "no-referrer" }) : h("b", {}, k.toUpperCase()),
+        o.img ? h("img", { class: "pcover", src: o.img, alt: "", referrerpolicy: "no-referrer", onerror: (e) => e.target.remove() }) : h("b", {}, k.toUpperCase()),
         h("span", {}, o.label), o.sub ? h("small", {}, o.sub) : null);
       el.append(h("p", { class: "p-prompt" }, pub.prompt), btn("a", pub.a), btn("b", pub.b));
     },
