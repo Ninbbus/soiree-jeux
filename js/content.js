@@ -7,7 +7,10 @@
 // =====================================================================
 
 import { ANNEES, ARTISTES } from "./data/musique.js";
-export { ANNEES, ARTISTES };
+import { CHIFFRES } from "./data/chiffres.js";
+import { LIEUX } from "./data/lieux.js";
+import { IMAGES } from "./data/images.js";
+export { ANNEES, ARTISTES, CHIFFRES, LIEUX, IMAGES };
 
 // Titre affiché sur le podium final (mets "Joyeux Noël !" pour le test du 24).
 export const TITRE_FINAL = "Bonne année !";
@@ -36,5 +39,26 @@ export const PLAYLIST = [
     source: "artistes",
     duration: 0,
     max: 10,
+  },
+  {
+    type: "imagemystere",
+    title: "Image mystère",
+    choisir: "Choisis une catégorie",
+    revealSec: 25,           // durée pour que l'image devienne nette
+    duration: 0,
+    max: 10,
+  },
+  {
+    type: "ouestce",
+    title: "Où est-ce ?",
+    duration: 0,
+    max: 10,
+  },
+  {
+    type: "justechiffre",
+    title: "Le juste chiffre",
+    duration: 0,
+    max: 10,
+    // themes: ["Histoire", "Géographie"],   // pour limiter à certains thèmes
   },
 ];

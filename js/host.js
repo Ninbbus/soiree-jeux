@@ -274,7 +274,9 @@ function menu() {
           let meta, done;
           if (g.options) {
             const nDone = played.filter((k) => k.startsWith(gi + ":")).length;
-            meta = cfg.choisir || "Choisir une décennie";
+            let total = 0;
+            try { total = g.options(withLang(cfg)).reduce((t, o) => t + (o.n || 0), 0); } catch {}
+            meta = total ? cfg.choisir || "Choisir une variante" : "Pas encore de contenu";
             done = nDone ? `✓ ${nDone} jouée${nDone > 1 ? "s" : ""}` : null;
           } else {
             let n = 0;
@@ -306,6 +308,13 @@ function intro() {
     h("p", { class: "muted" }, `${g.n} question${g.n > 1 ? "s" : ""}`)));
 }
 
+// Contexte donné aux mini-jeux : joueurs, heure de départ de la question, horloge partagée.
+const hostCtx = () => ({
+  players,
+  get startedAt() { return typeof state.startedAt === "number" ? state.startedAt : store.now(); },
+  now: () => store.now(),
+});
+
 function question() {
   const g = state.game;
   const box = h("div", { class: "question" });
@@ -316,7 +325,7 @@ function question() {
       state.duration ? h("span", { id: "timer-sec", class: "timer-sec" }, state.duration) : h("span")),
     state.duration ? h("div", { class: "timer" }, h("div", { id: "timer-fill", class: "timer-fill" })) : h("div", { class: "timer-space" }),
     box);
-  GAMES[g.type].host.question(box, state.q);
+  GAMES[g.type].host.question(box, state.q, hostCtx());
 }
 
 function reveal() {
@@ -330,7 +339,7 @@ function reveal() {
       winners.length
         ? winners.map(([uid, pts]) => h("span", { class: "chip ok" }, (players[uid]?.name || "?") + "  +" + fmt(pts)))
         : h("span", { class: "muted" }, "Personne n'a trouvé !")));
-  GAMES[g.type].host.reveal(box, state.q, state.reveal);
+  GAMES[g.type].host.reveal(box, state.q, state.reveal, hostCtx());
 }
 
 function scoreboard() {
