@@ -13,6 +13,8 @@ const embed = (spotify) =>
 
 export default {
   type: "plusoumoins",
+  icon: "⚖️",
+  label: "Plus ou moins",
   defaults: {
     title: "Plus ou moins",
     rules: "Deux propositions s'affichent. Choisis celle qui a le plus gros chiffre sur Spotify. Plus tu réponds vite, plus tu marques.",

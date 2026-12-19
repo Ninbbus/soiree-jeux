@@ -169,3 +169,24 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pgrid { display: grid; grid-template-columns: 1fr 1fr; gap: .7em; flex: 1; }
 .small-choice { min-height: 22vh; font-size: 1.05em; background: var(--oc); color: #14102a; }
 .small-choice b { font-size: 1.4em; }
+
+/* ============================================================ MENU DES JEUX */
+.menu { display: grid; grid-template-columns: 1fr auto; gap: 3vw; flex: 1; overflow-y: auto; }
+.menu-main .title { font-size: 2.6em; }
+.games { display: grid; grid-template-columns: repeat(auto-fill, minmax(15em, 1fr)); gap: 1em; margin-top: 1em; }
+.game-card { text-align: left; background: var(--panel); border: 2px solid var(--line); border-radius: var(--r); padding: 1.1em 1.2em; display: flex; flex-direction: column; gap: .3em; transition: transform .15s, border-color .15s; }
+.game-card:hover { transform: translateY(-4px); border-color: var(--gold); }
+.game-card .gicon { font-size: 2.2em; }
+.game-card .gtitle { font-size: 1.35em; font-weight: 800; }
+.game-card .gtype { font-size: .85em; text-transform: uppercase; letter-spacing: .08em; }
+.game-card .gmeta { display: flex; justify-content: space-between; margin-top: .4em; color: var(--muted); }
+.game-card .gdone { color: var(--ok); font-weight: 700; }
+.game-card.done { opacity: .6; }
+.game-card.done:hover { opacity: 1; }
+.menu-side { width: 18em; }
+.menu-side h2 { margin: .3em 0 .6em; }
+.mini-board { list-style: none; padding: 0; margin: 0; }
+.mini-board li { display: grid; grid-template-columns: 2em 1fr auto; gap: .5em; padding: .5em .8em; margin-bottom: .4em; background: var(--panel); border-radius: 10px; }
+.mini-board .rank { color: var(--gold); font-weight: 900; }
+.mini-board .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.mini-board .score { font-weight: 800; }

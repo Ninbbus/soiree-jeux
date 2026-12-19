@@ -70,22 +70,35 @@ const cfgOf = (gi) => PLAYLIST[gi];
 const gameOf = (gi) => GAMES[PLAYLIST[gi].type];
 
 // ------------------------------------------------------------------ Enchaînement des phases
+// Menu : l'animateur choisit le jeu. played = jeux déjà joués, play = compteur de manches.
+const goMenu = () => setState({ phase: "menu", played: state.played || [], play: state.play || 0 });
+
 async function goIntro(gi) {
   const cfg = cfgOf(gi), game = gameOf(gi);
   rounds = game.buildRounds(cfg);
   save();
+  const played = [...new Set([...(state.played || []), gi])];
   await setState({
-    phase: "intro", gi, ri: -1,
-    game: { type: cfg.type, title: cfg.title || game.defaults.title, rules: cfg.rules || game.defaults.rules, n: rounds.length, index: gi + 1, total: PLAYLIST.length },
+    phase: "intro", gi, ri: -1, played, play: (state.play || 0) + 1,
+    game: { type: cfg.type, title: cfg.title || game.defaults.title, rules: cfg.rules || game.defaults.rules, n: rounds.length, index: played.length, total: PLAYLIST.length },
     before: { ...scores },
   });
 }
+
+async function pickGame(gi) {
+  if (busy || state.phase !== "menu") return;
+  if ((state.played || []).includes(gi) && !confirm("Ce jeu a déjà été joué. Le relancer ? Les points s'ajoutent au score.")) return;
+  busy = true;
+  try { await goIntro(gi); } finally { busy = false; }
+}
+
+const nextUnplayed = () => PLAYLIST.findIndex((_, i) => !(state.played || []).includes(i));
 
 async function goQuestion(ri) {
   const cfg = cfgOf(state.gi), game = gameOf(state.gi);
   await setState({
     ...state, phase: "question", ri,
-    roundKey: `g${state.gi}r${ri}`,
+    roundKey: `p${state.play || 0}g${state.gi}r${ri}`,
     q: rounds[ri].pub,
     duration: cfg.duration || game.defaults.duration,
     startedAt: store.TS,
@@ -102,7 +115,7 @@ async function goReveal() {
 }
 
 const goScores = () => setState({ ...state, phase: "scores", q: null, reveal: null });
-const goEnd = () => setState({ phase: "end", game: null });
+const goEnd = () => setState({ phase: "end", game: null, played: state.played || [], play: state.play || 0 });
 
 async function next() {
   if (busy) return;
@@ -111,11 +124,14 @@ async function next() {
     const p = state.phase;
     if (p === "lobby") {
       if (!Object.keys(players).length && !confirm("Aucun joueur connecté. Lancer quand même ?")) return;
-      await goIntro(0);
+      await goMenu();
+    } else if (p === "menu") {
+      const gi = nextUnplayed();
+      if (gi >= 0) await goIntro(gi);
     } else if (p === "intro") await goQuestion(0);
     else if (p === "question") await goReveal();
     else if (p === "reveal") await (state.ri + 1 < state.game.n ? goQuestion(state.ri + 1) : goScores());
-    else if (p === "scores") await (state.gi + 1 < PLAYLIST.length ? goIntro(state.gi + 1) : goEnd());
+    else if (p === "scores") await goMenu();
   } finally {
     busy = false;
   }
@@ -169,7 +185,7 @@ function render() {
     renderedKey = key;
     stage.replaceChildren();
     stage.className = "stage phase-" + state.phase;
-    ({ lobby, intro, question, reveal, scores: scoreboard, end }[state.phase] || lobby)();
+    ({ lobby, menu, intro, question, reveal, scores: scoreboard, end }[state.phase] || lobby)();
   }
   // éléments qui bougent sans tout redessiner (on ne recharge pas le lecteur Spotify)
   const list = $("#lobby-players");
@@ -206,6 +222,34 @@ function fillLobby(list) {
   list.replaceChildren(...(entries.length
     ? entries.map(([uid, p]) => h("button", { class: "chip", onclick: () => kick(uid) }, p.name))
     : [h("p", { class: "muted" }, "En attente des joueurs…")]));
+}
+
+function menu() {
+  const played = state.played || [];
+  const top = ranking(players, scores).slice(0, 5);
+  stage.append(
+    h("div", { class: "menu" },
+      h("div", { class: "menu-main" },
+        h("h1", { class: "title" }, "Choisis le prochain jeu"),
+        h("p", { class: "muted" }, played.length ? `${played.length} jeu${played.length > 1 ? "x" : ""} joué${played.length > 1 ? "s" : ""} sur ${PLAYLIST.length}` : "Clique sur un jeu pour le lancer."),
+        h("div", { class: "games" }, PLAYLIST.map((cfg, gi) => {
+          const g = GAMES[cfg.type];
+          let n = 0;
+          try { n = g.buildRounds(cfg).length; } catch {}
+          const done = played.includes(gi);
+          return h("button", { class: "game-card" + (done ? " done" : ""), onclick: () => pickGame(gi) },
+            h("div", { class: "gicon" }, g.icon || "🎲"),
+            h("div", { class: "gtitle" }, cfg.title || g.defaults.title),
+            h("div", { class: "gtype muted" }, g.label || g.defaults.title),
+            h("div", { class: "gmeta" }, `${n} question${n > 1 ? "s" : ""}`, done ? h("span", { class: "gdone" }, "✓ joué") : null));
+        }))),
+      top.length && top.some((p) => p.score > 0)
+        ? h("div", { class: "menu-side" },
+            h("h2", {}, "Classement"),
+            h("ol", { class: "mini-board" }, top.map((p) =>
+              h("li", {}, h("span", { class: "rank" }, p.rank), h("span", { class: "name" }, p.name), h("span", { class: "score" }, fmt(p.score))))))
+        : null),
+  );
 }
 
 function intro() {
@@ -283,16 +327,19 @@ function renderControls() {
   const p = state.phase;
   const g = state.game;
   const label = {
-    lobby: "Lancer la partie",
+    lobby: "Ouvrir le menu des jeux",
+    menu: nextUnplayed() >= 0 ? "Lancer le prochain jeu" : "Tous les jeux sont joués",
     intro: "Première question",
     question: "Révéler maintenant",
     reveal: g && state.ri + 1 < g.n ? "Question suivante" : "Voir le classement",
-    scores: state.gi + 1 < PLAYLIST.length ? "Jeu suivant" : "Résultats finaux",
+    scores: "Retour au menu des jeux",
     end: "Partie terminée",
   }[p] || "Suivant";
   const bar = $("#controls");
   bar.replaceChildren(...[
-    h("button", { class: "btn primary", disabled: p === "end", onclick: next }, label + "  ⏎"),
+    h("button", { class: "btn primary", disabled: p === "end" || (p === "menu" && nextUnplayed() < 0), onclick: next }, label + "  ⏎"),
+    ["menu", "scores"].includes(p) ? h("button", { class: "btn", onclick: () => confirm("Terminer la soirée et afficher le podium final ?") && goEnd() }, "Podium final") : null,
+    p === "end" ? h("button", { class: "btn", onclick: goMenu }, "Revenir au menu") : null,
     ["intro", "question", "reveal"].includes(p) ? h("button", { class: "btn", onclick: skipGame }, "Passer ce jeu") : null,
     p !== "lobby" ? h("button", { class: "btn", onclick: restart }, "Recommencer") : null,
     h("button", { class: "btn", onclick: () => confirm("Créer une nouvelle salle ? Les joueurs devront rescanner le QR.") && createRoom() }, "Nouvelle salle"),

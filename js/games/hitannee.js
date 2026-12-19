@@ -6,6 +6,8 @@ const L = ["A", "B", "C", "D", "E", "F"];
 
 export default {
   type: "hitannee",
+  icon: "📅",
+  label: "Hit de l'année",
   defaults: {
     title: "Le hit de l'année",
     rules: "Une année s'affiche avec plusieurs chansons sorties cette année-là. Trouve celle qui a le plus d'écoutes sur Spotify. Plus tu réponds vite, plus tu marques.",

@@ -99,6 +99,13 @@ function render() {
   const game = g && GAMES[g.type];
 
   switch (state.phase) {
+    case "menu": {
+      const list = ranking(players, scores);
+      const mine = list.find((p) => p.uid === uid);
+      box.append(h("div", { class: "sent" }, h("div", { class: "icon" }, "🎲"), h("p", {}, "L'animateur choisit le prochain jeu…"),
+        mine && mine.score > 0 ? h("p", { class: "muted" }, `Tu es ${mine.rank}${mine.rank === 1 ? "er" : "e"} sur ${list.length} · ${fmt(mine.score)} pts`) : h("p", { class: "muted" }, "Regarde l'écran !")));
+      break;
+    }
     case "intro":
       box.append(h("p", { class: "kicker" }, `Jeu ${g.index} / ${g.total}`), h("h2", {}, g.title), h("p", { class: "rules" }, g.rules), h("p", { class: "muted" }, "Regarde l'écran, ça va commencer !"));
       break;
