@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soirée jeux · Écran</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/vendor/qrcode.js"></script>
+</head>
+<body class="host">
+  <header class="topbar">
+    <span>Salle <b id="room-code">····</b></span>
+    <span id="nplayers" class="muted"></span>
+    <span id="mode" class="badge"></span>
+  </header>
+  <main id="stage" class="stage"><p class="muted">Chargement…</p></main>
+  <footer id="controls" class="controls"></footer>
+  <script type="module" src="js/host.js"></script>
+</body>
+</html>
