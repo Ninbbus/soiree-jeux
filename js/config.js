@@ -5,7 +5,15 @@
 //  dans les onglets d'un même navigateur, idéal pour tester sur ton PC.
 // =====================================================================
 
-export const FIREBASE_CONFIG = null;
+export const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDRfYOg3u8ViDoLw8cxfazu0GB9BQRYOsI",
+  authDomain: "soiree-jeu-d91f4.firebaseapp.com",
+  databaseURL: "https://soiree-jeu-d91f4-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "soiree-jeu-d91f4",
+  storageBucket: "soiree-jeu-d91f4.firebasestorage.app",
+  messagingSenderId: "63607613522",
+  appId: "1:63607613522:web:81420c9748fd5b6fc2178b"
+};
 
 /* Exemple, une fois ton projet créé :
 export const FIREBASE_CONFIG = {
