@@ -80,6 +80,11 @@ function checkTries() {
   for (const uid of Object.keys(players)) {
     const t = triesOf(uid);
     if (!t.length) continue;
+    if (g.feedback) { // le jeu calcule lui-même son retour (ex. blind test : titre / artiste trouvés)
+      fb[uid] = g.feedback(rounds[state.ri], t);
+      if (fb[uid].done) nDone++;
+      continue;
+    }
     const okAt = t.findIndex((x) => g.check(rounds[state.ri], x.v));
     const used = okAt >= 0 ? t.slice(0, okAt + 1) : t.slice(0, lives);
     fb[uid] = { n: used.length, ok: okAt >= 0 && okAt < lives, w: okAt >= 0 ? okAt : used.length };

@@ -62,6 +62,9 @@ const ptsFor = (r, rank) => Math.round(((r.titre ? BASE.titre : 0) + (r.artiste 
 
 // ------------------------------------------------------------------ lecteur Spotify caché (iFrame API)
 let apiP = null, ctrl = null, ctrlP = null, holder = null, curUri = null, onState = null, playing = false, startedUri = null;
+let lastPos = 0;
+const LIMIT = 30000;   // durée d'écoute pendant la question (ms)
+let limitOn = false;   // la coupure à 30 s ne s'applique que pendant l'écoute
 function api() {
   if (!apiP) apiP = new Promise((res) => {
     window.onSpotifyIframeApiReady = (IFrameAPI) => res(IFrameAPI);
@@ -81,7 +84,12 @@ function controller(uri) {
     IFrameAPI.createController(document.getElementById("bt-embed"), { uri, width: "100%", height: 152 }, (c) => {
       ctrl = c;
       curUri = uri;
-      c.addListener("playback_update", (e) => { playing = !e.data.isPaused; onState && onState(e.data); });
+      c.addListener("playback_update", (e) => {
+        playing = !e.data.isPaused;
+        lastPos = e.data.position;
+        if (limitOn && playing && e.data.position >= LIMIT) { c.pause(); playing = false; }
+        onState && onState(e.data);
+      });
       res(c);
     })));
   return ctrlP.then((c) => {
@@ -96,11 +104,18 @@ const time = (ms) => { const s = Math.floor((ms || 0) / 1000); return Math.floor
 
 export default {
   type: "blindtest",
+  lives: 50, // réponses « illimitées » (plafond anti-abus)
+  // résultat cumulé des essais d'un joueur (vérifié par l'hôte, affiché sur son téléphone)
+  feedback(round, tries) {
+    let titre = false, artiste = false;
+    for (const t of tries) { const r = judge(t.v, round.secret); titre ||= r.titre; artiste ||= r.artiste; }
+    return { n: tries.length, titre, artiste, done: titre && artiste };
+  },
   icon: "🎧",
   label: "Blind test",
   defaults: {
     title: "Blind test",
-    rules: "Écoute la musique et tape l'artiste et/ou le titre (dans le même champ). Chaque bonne info rapporte des points, avec un bonus si tu as les deux. Pas de chrono, mais plus tu trouves avant les autres, plus tu marques !",
+    rules: "Écoute l'extrait (30 secondes) et tape l'artiste et/ou le titre dans le même champ, autant de fois que tu veux. Chaque bonne info rapporte des points, avec un bonus si tu as les deux. Plus tu trouves avant les autres, plus tu marques !",
     duration: 0,
   },
 
@@ -135,8 +150,18 @@ export default {
 
   score(round, answers) {
     const s = round.secret;
-    const res = Object.entries(answers || {}).map(([uid, a]) => ({ uid, v: String(a.v || "").slice(0, 80), at: a.at || 0, ...judge(a.v, s) }))
-      .sort((x, y) => x.at - y.at);
+    // chaque joueur : ses essais ; titre et artiste se cumulent, le classement se fait sur la 1re bonne info
+    const res = Object.entries(answers || {}).map(([uid, raw]) => {
+      const tries = Array.isArray(raw) ? raw : raw && raw.v !== undefined ? [raw] : Object.values(raw || {});
+      let titre = false, artiste = false, at = Infinity;
+      for (const t of tries) {
+        const r = judge(t.v, s);
+        if ((r.titre && !titre) || (r.artiste && !artiste)) at = Math.min(at, t.at || 0);
+        titre ||= r.titre; artiste ||= r.artiste;
+      }
+      const shown = tries.filter((t) => { const r = judge(t.v, s); return r.titre || r.artiste; });
+      return { uid, v: (shown.length ? shown : tries.slice(-1)).map((t) => String(t.v).slice(0, 40)).join(" · "), at: at === Infinity ? Number.MAX_SAFE_INTEGER : at, titre, artiste, n: tries.length };
+    }).sort((x, y) => x.at - y.at);
     const points = {};
     let rank = 0;
     for (const r of res) {
@@ -164,20 +189,26 @@ export default {
             h("button", { class: "btn", onclick: () => showPlayer(holder && holder.classList.contains("hidden")) }, "Afficher / cacher le lecteur Spotify")),
           msg));
       showPlayer(false);
+      limitOn = true;
       onState = (d) => {
-        btn.textContent = d.isPaused ? "▶" : "⏸";
-        btn.classList.toggle("on", !d.isPaused);
-        if (d.duration) bar.firstChild.style.width = (100 * d.position) / d.duration + "%";
-        tm.textContent = time(d.position) + (d.duration ? " / " + time(d.duration) : "");
+        const pos = Math.min(d.position, LIMIT);
+        const over = d.position >= LIMIT - 300;
+        btn.textContent = d.isPaused || over ? "▶" : "⏸";
+        btn.classList.toggle("on", !d.isPaused && !over);
+        bar.firstChild.style.width = (100 * pos) / LIMIT + "%";
+        tm.textContent = time(pos) + " / 0:30";
+        if (over) msg.textContent = "Fin de l'extrait. « Reprendre au début » pour réécouter, Espace pour révéler.";
       };
       controller(pub.uri).catch(() => (msg.textContent = "Le lecteur Spotify ne répond pas : vérifie la connexion internet du PC."));
       btn.addEventListener("click", () => controller(pub.uri).then((c) => {
         if (startedUri !== pub.uri) { startedUri = pub.uri; c.play(); } // 1er clic : depuis le début
-        else c.togglePlay();
+        else if (playing) c.pause();
+        else { lastPos >= LIMIT - 300 ? (c.seek(0), c.resume()) : c.resume(); } // extrait fini : on repart du début
       }));
     },
     reveal(el, pub, rev, ctx) {
-      showPlayer(true); // on montre le lecteur : la musique continue
+      showPlayer(true); // on montre le lecteur : la musique continue, sans limite de durée
+      limitOn = false;
       const rows = rev.list.map((r) => {
         const row = h("button", { class: "bt-row" + (r.pts ? " good" : "") },
           h("span", { class: "mname" }, ctx?.players?.[r.uid]?.name || "?"),
@@ -219,14 +250,28 @@ export default {
   },
 
   player: {
-    question(el, pub, submit) {
-      const input = h("input", { class: "num-input text-input", type: "text", placeholder: "Artiste et/ou titre", autocomplete: "off", autocapitalize: "sentences", maxlength: 80 });
-      const send = (e) => { e.preventDefault(); if (input.value.trim()) submit(input.value.trim()); };
+    // st = { tries: mes essais, fb: ce que l'animateur a validé (titre / artiste) }
+    question(el, pub, submitTry, st = {}) {
+      const tries = st.tries || [], fb = st.fb || { n: 0, titre: false, artiste: false };
+      const pending = tries.length > (fb.n || 0);
       el.append(
         h("div", { class: "bt-disc small" }, "🎧"),
-        h("p", { class: "p-prompt" }, "C'est quoi cette musique ?"),
-        h("form", { class: "num-form", onsubmit: send }, input, h("button", { class: "btn primary big", type: "submit" }, "Valider")),
-        h("p", { class: "muted small" }, "Écris l'artiste, le titre, ou les deux (bonus !). Une seule réponse : les premiers à trouver marquent le plus."),
+        h("div", { class: "bt-found" },
+          h("span", { class: "tag big" + (fb.titre ? " ok" : "") }, (fb.titre ? "✓ " : "") + "Titre"),
+          h("span", { class: "tag big" + (fb.artiste ? " ok" : "") }, (fb.artiste ? "✓ " : "") + "Artiste")));
+      if (fb.titre && fb.artiste) {
+        el.append(h("div", { class: "verdict ok" }, h("div", { class: "icon" }, "✓"), h("p", { class: "big" }, "Tout trouvé !")));
+        return;
+      }
+      const input = h("input", { class: "num-input text-input", type: "text", placeholder: fb.titre ? "Et l'artiste ?" : fb.artiste ? "Et le titre ?" : "Artiste et/ou titre", autocomplete: "off", autocapitalize: "sentences", maxlength: 80 });
+      const send = (e) => { e.preventDefault(); if (input.value.trim()) submitTry(input.value.trim()); };
+      const last = tries[tries.length - 1];
+      el.append(
+        pending ? h("p", { class: "muted" }, "Vérification…")
+          : last ? h("p", { class: fb.titre || fb.artiste ? "muted" : "err" }, "Dernier essai : « " + last.v + " »")
+          : h("p", { class: "p-prompt" }, "C'est quoi cette musique ?"),
+        h("form", { class: "num-form", onsubmit: send }, input, h("button", { class: "btn primary big", type: "submit", disabled: pending }, "Valider")),
+        h("p", { class: "muted small" }, "Essais illimités. Les premiers à trouver marquent le plus, bonus si tu as titre + artiste !"),
       );
       setTimeout(() => input.focus(), 50);
     },
