@@ -78,6 +78,15 @@ function watchMyAnswer() {
   unsubAns.key = key;
 }
 
+// Jeux à vies : chaque essai est ajouté dans players/<moi>/tries/<question>/<n>
+const myTries = () => Object.values(players[uid]?.tries?.[state.roundKey] || {}).filter(Boolean);
+async function submitTry(v) {
+  const game = state.game && GAMES[state.game.type];
+  const n = myTries().length;
+  if (state.phase !== "question" || !game || n >= game.lives) return;
+  await store.set(R(`players/${uid}/tries/${state.roundKey}/${n}`), { v, at: store.TS });
+}
+
 async function submit(v) {
   if (myAnswer || state.phase !== "question") return;
   myAnswer = v;
@@ -90,7 +99,7 @@ async function submit(v) {
 function render() {
   if (!joined) return;
   const me = players[uid];
-  const key = [state.phase, state.gi, state.ri, myAnswer, timeUp(), Object.keys(players).length].join("|");
+  const key = [state.phase, state.gi, state.ri, state.step || 0, myAnswer, timeUp(), Object.keys(players).length, myTries().length, JSON.stringify((state.fb || {})[uid] || null)].join("|");
   $("#me").textContent = me ? me.name + " · " + fmt(scores[uid] || 0) + " pts" : "";
   if (key === renderedKey) return;
   renderedKey = key;
@@ -111,7 +120,8 @@ function render() {
       break;
     case "question":
       if (state.duration) box.append(h("div", { class: "timer" }, h("div", { id: "timer-fill", class: "timer-fill" })));
-      if (myAnswer) box.append(h("div", { class: "sent" }, h("div", { class: "icon" }, "✓"), h("p", {}, "Réponse envoyée"), h("p", { class: "muted" }, game.player.answerLabel ? game.player.answerLabel(state.q, myAnswer) : "")));
+      if (game.lives) game.player.question(box, state.q, submitTry, { tries: myTries(), fb: (state.fb || {})[uid], lives: game.lives });
+      else if (myAnswer) box.append(h("div", { class: "sent" }, h("div", { class: "icon" }, "✓"), h("p", {}, "Réponse envoyée"), h("p", { class: "muted" }, game.player.answerLabel ? game.player.answerLabel(state.q, myAnswer) : "")));
       else if (timeUp()) box.append(h("div", { class: "sent" }, h("div", { class: "icon" }, "⏱"), h("p", {}, "Trop tard !")));
       else game.player.question(box, state.q, submit);
       break;

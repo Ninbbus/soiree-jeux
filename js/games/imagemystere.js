@@ -44,9 +44,13 @@ export default {
   icon: "🖼️",
   label: "Image mystère",
   steps: BLOCKS.length, // le moteur fait avancer les étapes avec la touche Espace
+  lives: 3,             // 3 essais par image
+  check(round, v) {
+    return matches(v, [round.secret.answer, ...round.secret.alias]);
+  },
   defaults: {
     title: "Image mystère",
-    rules: "Une image pixelisée se dévoile en 5 étapes. Tape ta réponse sur ton téléphone dès que tu penses avoir trouvé : plus tu réponds tôt, plus tu marques. Attention, une seule réponse par image !",
+    rules: "Une image pixelisée se dévoile en 5 étapes. Tape ta réponse sur ton téléphone dès que tu penses avoir trouvé : plus tu trouves tôt, plus tu marques. Tu as 3 vies par image : chaque mauvaise réponse en coûte une !",
     duration: 0,
   },
 
@@ -72,11 +76,15 @@ export default {
   score(round, answers, ctx) {
     const ok = [round.secret.answer, ...round.secret.alias];
     const points = {}, list = [];
-    for (const [uid, a] of Object.entries(answers || {})) {
-      const step = stepOf(a.at, ctx.stepAt);
-      const good = matches(a.v, ok);
+    for (const [uid, raw] of Object.entries(answers || {})) {
+      const tries = (Array.isArray(raw) ? raw : raw && raw.v !== undefined ? [raw] : Object.values(raw || {})).slice(0, this.lives);
+      if (!tries.length) continue;
+      const okAt = tries.findIndex((t) => matches(t.v, ok));
+      const good = okAt >= 0;
+      const ref = good ? tries[okAt] : tries[tries.length - 1];
+      const step = stepOf(ref.at, ctx.stepAt);
       if (good) points[uid] = PTS[step] ?? 200;
-      list.push({ uid, v: String(a.v).slice(0, 60), step, good, pts: good ? PTS[step] ?? 200 : 0 });
+      list.push({ uid, v: tries.map((t) => String(t.v).slice(0, 40)).join(" · "), step, good, pts: good ? PTS[step] ?? 200 : 0, tries: tries.length });
     }
     list.sort((x, y) => (y.good - x.good) || (x.step - y.step));
     return { points, reveal: { answer: round.secret.answer, list } };
@@ -135,17 +143,35 @@ export default {
   },
 
   player: {
-    question(el, pub, submit) {
+    // st = { tries: mes essais, fb: résultat vérifié par l'animateur, lives: 3 }
+    question(el, pub, submitTry, st = {}) {
+      const lives = st.lives || 3, tries = st.tries || [], fb = st.fb;
+      const wrong = fb ? fb.w : 0;
+      const left = Math.max(0, lives - wrong);
+      const hearts = h("div", { class: "hearts" }, Array.from({ length: lives }, (_, i) => h("span", { class: i < left ? "heart" : "heart lost" }, i < left ? "❤️" : "🤍")));
+      el.append(h("p", { class: "kicker" }, pub.categorie || ""), hearts);
+      const pending = tries.length > (fb ? fb.n : 0);
+      if (fb && fb.ok) {
+        el.append(h("div", { class: "verdict ok" }, h("div", { class: "icon" }, "✓"), h("p", { class: "big" }, "Trouvé !"), h("p", { class: "muted" }, "« " + tries[fb.n - 1]?.v + " »")));
+        return;
+      }
+      if (left <= 0) {
+        el.append(h("div", { class: "verdict ko" }, h("div", { class: "icon" }, "💔"), h("p", { class: "big" }, "Plus de vies !"), h("p", { class: "muted" }, "Attends la réponse à l'écran.")));
+        return;
+      }
+      if (pending) {
+        el.append(h("div", { class: "sent" }, h("div", { class: "icon" }, "⏳"), h("p", {}, "Vérification…")));
+        return;
+      }
       const input = h("input", { class: "num-input text-input", type: "text", placeholder: "Ta réponse", autocomplete: "off", autocapitalize: "sentences", maxlength: 60 });
       const send = (e) => {
         e.preventDefault();
-        if (input.value.trim()) submit(input.value.trim());
+        if (input.value.trim()) submitTry(input.value.trim());
       };
       el.append(
-        h("p", { class: "kicker" }, pub.categorie || ""),
-        h("p", { class: "p-prompt" }, "Qu'est-ce que c'est ?"),
+        wrong ? h("p", { class: "err" }, `Raté (« ${tries[tries.length - 1]?.v} ») · encore ${left} vie${left > 1 ? "s" : ""}`) : h("p", { class: "p-prompt" }, "Qu'est-ce que c'est ?"),
         h("form", { class: "num-form", onsubmit: send }, input, h("button", { class: "btn primary big", type: "submit" }, "Valider")),
-        h("p", { class: "muted small" }, "Une seule réponse : attendre rend l'image plus nette… mais rapporte moins !"),
+        h("p", { class: "muted small" }, "Plus tu trouves tôt, plus tu marques. Chaque erreur coûte une vie !"),
       );
       setTimeout(() => input.focus(), 50);
     },

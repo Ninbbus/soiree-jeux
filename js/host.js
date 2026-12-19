@@ -9,7 +9,7 @@ const stage = $("#stage");
 const SAVE = "sj-host";
 
 let code = null;
-let players = {}, scores = {}, state = {}, nAnswers = 0;
+let players = {}, scores = {}, state = {}, nAnswers = 0, nDone = 0;
 let rounds = [];            // questions du jeu en cours, réponses comprises (jamais publiées avant la révélation)
 let renderedKey = "";
 let unsubAnswers = null, unsubs = [];
@@ -47,9 +47,9 @@ function attach() {
   unsubs.forEach((u) => u && u());
   renderedKey = "";
   unsubs = [
-    store.on(R("players"), (v) => { players = v || {}; render(); }),
+    store.on(R("players"), (v) => { players = v || {}; checkTries(); render(); }),
     store.on(R("scores"), (v) => { scores = v || {}; render(); }),
-    store.on(R("state"), (v) => { state = v || { phase: "lobby" }; watchAnswers(); render(); }),
+    store.on(R("state"), (v) => { state = v || { phase: "lobby" }; watchAnswers(); checkTries(); render(); }),
   ];
 }
 
@@ -66,6 +66,27 @@ function watchAnswers() {
 }
 
 const setState = (s) => store.set(R("state"), s);
+
+// ------------------------------------------------------------------ Jeux à vies (plusieurs essais par question)
+// Les essais sont écrits par chaque joueur dans players/<uid>/tries/<question> ; l'hôte les vérifie
+// et publie le résultat dans state/fb (trouvé ou non, nombre d'erreurs).
+const livesGame = () => (state.phase === "question" && state.gi != null ? gameOf(state.gi).lives : 0);
+const triesOf = (uid) => Object.values(players[uid]?.tries?.[state.roundKey] || {}).filter(Boolean).sort((a, b) => (a.at || 0) - (b.at || 0));
+function checkTries() {
+  const lives = livesGame();
+  if (!lives || !rounds[state.ri]) { nDone = 0; return; }
+  const g = gameOf(state.gi), fb = {};
+  nDone = 0;
+  for (const uid of Object.keys(players)) {
+    const t = triesOf(uid);
+    if (!t.length) continue;
+    const okAt = t.findIndex((x) => g.check(rounds[state.ri], x.v));
+    const used = okAt >= 0 ? t.slice(0, okAt + 1) : t.slice(0, lives);
+    fb[uid] = { n: used.length, ok: okAt >= 0 && okAt < lives, w: okAt >= 0 ? okAt : used.length };
+    if (fb[uid].ok || fb[uid].w >= lives) nDone++;
+  }
+  if (JSON.stringify(fb) !== JSON.stringify(state.fb || {})) store.set(R("state/fb"), fb);
+}
 const cfgOf = (gi) => PLAYLIST[gi];
 const gameOf = (gi) => GAMES[PLAYLIST[gi].type];
 
@@ -133,15 +154,16 @@ async function goQuestion(ri) {
     q: rounds[ri].pub,
     duration: cfg.duration ?? game.defaults.duration ?? 0,
     startedAt: store.TS,
-    step: 0, stepAt: [store.TS], // étapes successives (jeux à dévoilement progressif)
+    step: 0, stepAt: [store.TS], fb: null, // étapes successives (jeux à dévoilement progressif), essais vérifiés
     reveal: null, last: null, answers: null,
   });
 }
 
 async function goReveal() {
-  const answers = (await store.get(R("answers/" + state.roundKey))) || {};
+  let answers = (await store.get(R("answers/" + state.roundKey))) || {};
+  if (gameOf(state.gi).lives) answers = Object.fromEntries(Object.keys(players).map((u) => [u, triesOf(u)]).filter(([, t]) => t.length));
   const { points, reveal } = gameOf(state.gi).score(rounds[state.ri], answers, { startedAt: state.startedAt, duration: state.duration, stepAt: state.stepAt });
-  const upd = { state: { ...state, phase: "reveal", reveal, last: points, answers: Object.fromEntries(Object.entries(answers).map(([u, a]) => [u, a.v])) } };
+  const upd = { state: { ...state, phase: "reveal", reveal, last: points, answers: Object.fromEntries(Object.entries(answers).map(([u, a]) => [u, Array.isArray(a) ? a[a.length - 1].v : a.v])) } };
   for (const [uid, pts] of Object.entries(points)) upd["scores/" + uid] = (scores[uid] || 0) + pts;
   await store.update(R(), upd);
 }
@@ -193,7 +215,7 @@ async function kick(uid) {
 setInterval(() => {
   if (state.phase !== "question" || typeof state.startedAt !== "number") return;
   const n = Object.keys(players).length;
-  if (n > 0 && nAnswers >= n) return next();
+  if (n > 0 && (livesGame() ? nDone : nAnswers) >= n) return next();
   if (!state.duration) return; // sans chrono : on attend toutes les réponses ou la touche Espace
   const left = state.startedAt + state.duration * 1000 - store.now();
   const bar = $("#timer-fill");
@@ -231,7 +253,7 @@ function render() {
   const wn = $("#winners");
   if (wn) fillWinners(wn);
   const ac = $("#answer-count");
-  if (ac) ac.textContent = `${nAnswers} / ${Object.keys(players).length} réponses`;
+  if (ac) ac.textContent = livesGame() ? `${nDone} / ${Object.keys(players).length} ont terminé` : `${nAnswers} / ${Object.keys(players).length} réponses`;
 }
 
 function lobby() {

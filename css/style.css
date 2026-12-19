@@ -318,3 +318,5 @@ img.mystery { image-rendering: auto; }
 .mrow .mpts { color: var(--ok); }
 .mrow.bad .mpts { color: var(--ko); }
 .text-input { font-size: 1.4em; }
+.hearts { display: flex; justify-content: center; gap: .3em; font-size: 2em; margin-bottom: .2em; }
+.heart.lost { opacity: .5; filter: grayscale(1); }
