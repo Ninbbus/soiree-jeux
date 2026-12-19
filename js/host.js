@@ -129,6 +129,26 @@ async function pickGame(gi, opt) {
 // Espace dans le menu : premier jeu simple (sans variante) pas encore joué.
 const nextUnplayed = () => PLAYLIST.findIndex((c, i) => !GAMES[c.type].options && !isPlayed(String(i)));
 
+// Variante avec cases à cocher (ex. décennies du blind test)
+function showChecks(gi, o, modal) {
+  const boxes = o.checks.map((c) => h("input", { type: "checkbox", value: c.key, checked: true }));
+  const box = modal.querySelector(".modal-box");
+  box.replaceChildren(
+    h("h2", {}, o.label),
+    h("p", { class: "muted" }, "Coche les décennies à jouer"),
+    h("div", { class: "check-grid" }, o.checks.map((c, i) => h("label", { class: "check" }, boxes[i], h("span", {}, c.label), h("small", { class: "muted" }, c.n + " titres")))),
+    h("div", { class: "check-actions" },
+      h("button", { class: "btn", onclick: () => boxes.forEach((b) => (b.checked = true)) }, "Tout cocher"),
+      h("button", { class: "btn", onclick: () => boxes.forEach((b) => (b.checked = false)) }, "Tout décocher"),
+      h("button", { class: "btn primary", onclick: () => {
+        const sel = boxes.filter((b) => b.checked).map((b) => Number(b.value));
+        if (!sel.length) return alert("Coche au moins une décennie.");
+        modal.remove();
+        pickGame(gi, { key: o.key + ":" + sel.join(","), opts: { ...o.opts, decennies: sel } });
+      } }, "Lancer ▶")),
+    h("button", { class: "btn", onclick: () => modal.remove() }, "Annuler"));
+}
+
 // Choix de la variante (décennie…) dans une fenêtre par-dessus le menu.
 function showOptions(gi) {
   const cfg = cfgOf(gi), g = gameOf(gi);
@@ -138,7 +158,7 @@ function showOptions(gi) {
       h("h2", {}, (g.icon || "") + "  " + (cfg.title || g.defaults.title)),
       h("p", { class: "muted" }, cfg.choisir || "Choisis une décennie"),
       h("div", { class: "opt-grid" }, g.options(withLang(cfg)).map((o) =>
-        h("button", { class: "opt-btn" + (isPlayed(`${gi}:${o.key}`) ? " done" : ""), disabled: !o.n, onclick: () => { close(); pickGame(gi, o); } },
+        h("button", { class: "opt-btn" + (isPlayed(`${gi}:${o.key}`) ? " done" : ""), disabled: !o.n, onclick: () => o.checks ? showChecks(gi, o, modal) : (close(), pickGame(gi, o)) },
           h("span", { class: "olabel" }, o.label),
           h("small", {}, o.n ? `${o.n} question${o.n > 1 ? "s" : ""}` : "pas encore de contenu"),
           isPlayed(`${gi}:${o.key}`) ? h("small", { class: "gdone" }, "✓ joué") : null))),
@@ -243,6 +263,7 @@ function render() {
   const key = [state.phase, state.gi, state.ri, state.phase === "menu" ? state.langue : "", state.phase === "question" ? state.step || 0 : ""].join("|");
   if (key !== renderedKey) {
     renderedKey = key;
+    Object.values(GAMES).forEach((gm) => gm.host.onStage && gm.host.onStage(state)); // ex. couper la musique
     stage.replaceChildren();
     stage.className = "stage phase-" + state.phase;
     ({ lobby, menu, intro, question, reveal, scores: scoreboard, end }[state.phase] || lobby)();

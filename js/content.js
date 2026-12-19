@@ -10,7 +10,8 @@ import { ANNEES, ARTISTES } from "./data/musique.js";
 import { CHIFFRES } from "./data/chiffres.js";
 import { LIEUX } from "./data/lieux.js";
 import { IMAGES } from "./data/images.js";
-export { ANNEES, ARTISTES, CHIFFRES, LIEUX, IMAGES };
+import { BT_FILMS } from "./data/blindtest.js";
+export { ANNEES, ARTISTES, CHIFFRES, LIEUX, IMAGES, BT_FILMS };
 
 // Titre affiché sur le podium final (mets "Joyeux Noël !" pour le test du 24).
 export const TITRE_FINAL = "Bonne année !";
@@ -37,6 +38,13 @@ export const PLAYLIST = [
     prompt: "Quel artiste est le plus écouté sur Spotify ?",
     metric: "Écoutes totales de l'artiste sur Spotify",
     source: "artistes",
+    duration: 0,
+    max: 10,
+  },
+  {
+    type: "blindtest",
+    title: "Blind test",
+    choisir: "Choisis un thème",
     duration: 0,
     max: 10,
   },

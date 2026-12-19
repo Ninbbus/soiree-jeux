@@ -1,0 +1,245 @@
+// Mini-jeu « Blind test » : la musique se joue sur le projecteur sans rien dévoiler,
+// chacun tape l'artiste et/ou le titre dans un seul champ. Pas de chrono, mais les points
+// baissent fortement selon l'ordre des bonnes réponses.
+import { h, fmt, shuffle, cover } from "../util.js";
+import { ANNEES, BT_FILMS } from "../content.js";
+
+const DECS = [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020];
+const decLabel = (d) => "années " + (d < 2000 ? String(d).slice(2) : d);
+const RANK = [1, 0.7, 0.5, 0.35, 0.25, 0.2, 0.15, 0.1]; // 1re bonne réponse, 2e, 3e…
+const BASE = { titre: 400, artiste: 400, bonus: 200 };    // les deux = 1000 pour le premier
+
+// ------------------------------------------------------------------ catalogue
+const songs = (fr, decs) => Object.entries(ANNEES).flatMap(([y, list]) =>
+  decs.includes(Math.floor(y / 10) * 10) ? list.filter((o) => !!o.fr === fr).map((o) => ({ ...o, year: +y })) : []);
+const countDec = (fr, d) => songs(fr, [d]).length;
+function pool(cfg) {
+  if (cfg.theme === "films") return BT_FILMS.map((o) => ({ titre: o.titre, oeuvre: o.oeuvre, artiste: o.artiste, spotify: o.spotify, img: o.img, cat: o.cat, titreAffiche: o.titreAffiche }));
+  const decs = cfg.decennies && cfg.decennies.length ? cfg.decennies : DECS;
+  return songs(cfg.theme === "fr", decs).map((o) => ({ titre: o.label.replace(/\s*[\(\[].*$/, "").replace(/\s+-\s+.*$/, ""), artiste: o.sub, spotify: o.spotify, img: o.img, year: o.year }));
+}
+
+// ------------------------------------------------------------------ correction tolérante
+const clean = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .replace(/&/g, " et ").replace(/['’`]/g, " ").replace(/[^a-z0-9 ]+/g, " ")
+  .replace(/\b(le|la|les|l|un|une|des|du|de|d|the|a|an|et|and)\b/g, " ").replace(/\s+/g, " ").trim();
+function lev(a, b) {
+  const m = a.length, n = b.length;
+  if (!m || !n) return m + n;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+// la cible apparaît-elle (à peu près) quelque part dans la réponse ?
+function found(guess, target, person = false) {
+  const g = clean(guess), t = clean(target);
+  if (!g || !t) return false;
+  if ((" " + g + " ").includes(" " + t + " ") || g.replace(/ /g, "").includes(t.replace(/ /g, ""))) return true;
+  const gw = g.split(" "), tw = t.split(" ");
+  const tol = t.length >= 10 ? 2 : t.length >= 4 ? 1 : 0;
+  for (let len = Math.max(1, tw.length - 1); len <= tw.length + 1; len++)
+    for (let i = 0; i + len <= gw.length; i++) if (lev(gw.slice(i, i + len).join(" "), t) <= tol) return true;
+  // une personne : le nom de famille seul suffit
+  if (person && tw.length >= 2) {
+    const last = tw[tw.length - 1];
+    if (last.length >= 4 && gw.some((w) => w === last || (last.length >= 7 && lev(w, last) <= 1))) return true;
+  }
+  return false;
+}
+const artistsOf = (a) => [a, ...String(a).split(/\s*(?:&|,|feat\.?|ft\.?| et | and | x )\s*/i)].filter((s) => s && s.length >= 2);
+export function judge(guess, s) {
+  const titres = [s.titre, s.oeuvre].filter(Boolean);
+  return {
+    titre: titres.some((t) => found(guess, t)),
+    artiste: artistsOf(s.artiste).some((a) => found(guess, a, true)),
+  };
+}
+const ptsFor = (r, rank) => Math.round(((r.titre ? BASE.titre : 0) + (r.artiste ? BASE.artiste : 0) + (r.titre && r.artiste ? BASE.bonus : 0)) * (RANK[rank] ?? 0.1));
+
+// ------------------------------------------------------------------ lecteur Spotify caché (iFrame API)
+let apiP = null, ctrl = null, ctrlP = null, holder = null, curUri = null, onState = null, playing = false, startedUri = null;
+function api() {
+  if (!apiP) apiP = new Promise((res) => {
+    window.onSpotifyIframeApiReady = (IFrameAPI) => res(IFrameAPI);
+    const s = document.createElement("script");
+    s.src = "https://open.spotify.com/embed/iframe-api/v1";
+    s.async = true;
+    document.body.append(s);
+  });
+  return apiP;
+}
+function controller(uri) {
+  if (!holder) {
+    holder = h("div", { class: "bt-holder hidden" }, h("div", { id: "bt-embed" }));
+    document.body.append(holder);
+  }
+  if (!ctrlP) ctrlP = api().then((IFrameAPI) => new Promise((res) =>
+    IFrameAPI.createController(document.getElementById("bt-embed"), { uri, width: "100%", height: 152 }, (c) => {
+      ctrl = c;
+      curUri = uri;
+      c.addListener("playback_update", (e) => { playing = !e.data.isPaused; onState && onState(e.data); });
+      res(c);
+    })));
+  return ctrlP.then((c) => {
+    if (curUri !== uri) { c.loadUri(uri); curUri = uri; playing = false; }
+    return c;
+  });
+}
+function showPlayer(visible) {
+  if (holder) holder.classList.toggle("hidden", !visible);
+}
+const time = (ms) => { const s = Math.floor((ms || 0) / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+
+export default {
+  type: "blindtest",
+  icon: "🎧",
+  label: "Blind test",
+  defaults: {
+    title: "Blind test",
+    rules: "Écoute la musique et tape l'artiste et/ou le titre (dans le même champ). Chaque bonne info rapporte des points, avec un bonus si tu as les deux. Pas de chrono, mais plus tu trouves avant les autres, plus tu marques !",
+    duration: 0,
+  },
+
+  // Thèmes ; pour Français et International, cases à cocher par décennie.
+  options(cfg) {
+    const max = cfg.max || 10;
+    const checks = (fr) => DECS.map((d) => ({ key: String(d), label: decLabel(d), n: countDec(fr, d) })).filter((c) => c.n > 0);
+    return [
+      { key: "films", label: "🎬 Films, anime & dessins animés", n: Math.min(max, BT_FILMS.length), opts: { theme: "films" } },
+      { key: "fr", label: "🇫🇷 Français", n: max, checks: checks(true), opts: { theme: "fr" } },
+      { key: "intl", label: "🌍 International", n: max, checks: checks(false), opts: { theme: "intl" } },
+    ];
+  },
+  titleFor(cfg) {
+    const t = { films: "Blind test : films, anime & dessins animés", fr: "Blind test français", intl: "Blind test international" }[cfg.theme] || "Blind test";
+    const ds = [...(cfg.decennies || [])].sort((x, y) => x - y);
+    const contiguous = ds.length > 2 && ds.every((x, i) => !i || x - ds[i - 1] === 10);
+    const d = ds.length && ds.length < DECS.length ? " (" + (contiguous ? decLabel(ds[0]) + " à " + (ds[ds.length - 1] < 2000 ? String(ds[ds.length - 1]).slice(2) : ds[ds.length - 1]) : ds.map(decLabel).join(", ")) + ")" : "";
+    return t + (cfg.theme === "films" ? "" : d);
+  },
+
+  buildRounds(cfg) {
+    const seenArtist = new Set(), list = [];
+    for (const s of shuffle(pool(cfg))) {
+      if (list.length >= (cfg.max || 10)) break;
+      if (seenArtist.has(s.artiste) && cfg.theme !== "films") continue; // un seul titre par artiste
+      seenArtist.add(s.artiste);
+      list.push(s);
+    }
+    return list.map((s) => ({ pub: { uri: "spotify:" + s.spotify.replace("/", ":") }, secret: s }));
+  },
+
+  score(round, answers) {
+    const s = round.secret;
+    const res = Object.entries(answers || {}).map(([uid, a]) => ({ uid, v: String(a.v || "").slice(0, 80), at: a.at || 0, ...judge(a.v, s) }))
+      .sort((x, y) => x.at - y.at);
+    const points = {};
+    let rank = 0;
+    for (const r of res) {
+      if (r.titre || r.artiste) { r.rank = rank++; r.pts = ptsFor(r, r.rank); points[r.uid] = r.pts; }
+      else { r.pts = 0; r.rank = null; }
+    }
+    const { titre, oeuvre, artiste, img, year, cat, titreAffiche } = s;
+    return { points, reveal: { titre: titreAffiche || titre, oeuvre: oeuvre || "", artiste, img, year: year || "", cat: cat || "", list: res, nOk: rank } };
+  },
+
+  host: {
+    // Écran pendant l'écoute : juste un gros bouton lecture, rien qui dévoile la réponse.
+    question(el, pub, ctx) {
+      const btn = h("button", { class: "bt-play", title: "Lecture / pause (touche P)" }, "▶");
+      const bar = h("div", { class: "bt-bar" }, h("div", { class: "bt-fill" }));
+      const tm = h("span", { class: "bt-time muted" }, "0:00");
+      const msg = h("p", { class: "muted center small" }, "Clique sur ▶ (ou touche P) pour lancer la musique depuis le début.");
+      el.append(
+        h("div", { class: "bt-stage" },
+          h("div", { class: "bt-disc" }, "🎧"),
+          btn,
+          h("div", { class: "bt-progress" }, bar, tm),
+          h("div", { class: "bt-actions" },
+            h("button", { class: "btn", onclick: () => controller(pub.uri).then((c) => { c.seek(0); c.resume(); }) }, "⏮ Reprendre au début"),
+            h("button", { class: "btn", onclick: () => showPlayer(holder && holder.classList.contains("hidden")) }, "Afficher / cacher le lecteur Spotify")),
+          msg));
+      showPlayer(false);
+      onState = (d) => {
+        btn.textContent = d.isPaused ? "▶" : "⏸";
+        btn.classList.toggle("on", !d.isPaused);
+        if (d.duration) bar.firstChild.style.width = (100 * d.position) / d.duration + "%";
+        tm.textContent = time(d.position) + (d.duration ? " / " + time(d.duration) : "");
+      };
+      controller(pub.uri).catch(() => (msg.textContent = "Le lecteur Spotify ne répond pas : vérifie la connexion internet du PC."));
+      btn.addEventListener("click", () => controller(pub.uri).then((c) => {
+        if (startedUri !== pub.uri) { startedUri = pub.uri; c.play(); } // 1er clic : depuis le début
+        else c.togglePlay();
+      }));
+    },
+    reveal(el, pub, rev, ctx) {
+      showPlayer(true); // on montre le lecteur : la musique continue
+      const rows = rev.list.map((r) => {
+        const row = h("button", { class: "bt-row" + (r.pts ? " good" : "") },
+          h("span", { class: "mname" }, ctx?.players?.[r.uid]?.name || "?"),
+          h("span", { class: "mval" }, "« " + r.v + " »"),
+          h("span", { class: "bt-tags" }, h("span", { class: "tag" + (r.titre ? " ok" : "") }, "Titre"), h("span", { class: "tag" + (r.artiste ? " ok" : "") }, "Artiste")),
+          h("b", { class: "mpts" }, r.pts ? "+" + fmt(r.pts) : "✗"));
+        // correction par l'animateur : clic = rien → titre → artiste → les deux → rien…
+        row.addEventListener("click", () => {
+          const states = [[false, false], [true, false], [false, true], [true, true]];
+          const i = states.findIndex(([t, a]) => t === r.titre && a === r.artiste);
+          const [t, a] = states[(i + 1) % 4];
+          const rank = r.rank ?? rev.nOk++;
+          const next = ptsFor({ titre: t, artiste: a }, rank);
+          ctx?.award && ctx.award(r.uid, next - r.pts, () => {
+            r.titre = t; r.artiste = a; r.rank = rank; r.pts = next;
+            row.className = "bt-row" + (next ? " good" : "");
+            row.querySelectorAll(".tag")[0].className = "tag" + (t ? " ok" : "");
+            row.querySelectorAll(".tag")[1].className = "tag" + (a ? " ok" : "");
+            row.lastChild.textContent = next ? "+" + fmt(next) : "✗";
+          });
+        });
+        return row;
+      });
+      el.append(h("div", { class: "bt-reveal" },
+        h("div", { class: "bt-card" },
+          cover({ img: rev.img }, "bt-cover"),
+          h("div", {},
+            rev.oeuvre ? h("p", { class: "kicker" }, rev.cat + " · " + rev.oeuvre) : rev.year ? h("p", { class: "kicker" }, String(rev.year)) : "",
+            h("h2", { class: "bt-title" }, rev.titre),
+            h("p", { class: "bt-artist" }, rev.artiste))),
+        h("div", { class: "mlist" }, rows.length ? rows : h("p", { class: "muted" }, "Personne n'a répondu.")),
+        rows.length ? h("p", { class: "muted small" }, "Une réponse mal reconnue ? Clique sur le joueur pour changer (titre / artiste / les deux).") : ""));
+    },
+    // appelé à chaque changement d'écran : on coupe la musique en quittant le blind test
+    onStage(state) {
+      const here = state.game && state.game.type === "blindtest" && (state.phase === "question" || state.phase === "reveal");
+      if (!here && ctrl) { try { ctrl.pause(); } catch {} showPlayer(false); }
+    },
+  },
+
+  player: {
+    question(el, pub, submit) {
+      const input = h("input", { class: "num-input text-input", type: "text", placeholder: "Artiste et/ou titre", autocomplete: "off", autocapitalize: "sentences", maxlength: 80 });
+      const send = (e) => { e.preventDefault(); if (input.value.trim()) submit(input.value.trim()); };
+      el.append(
+        h("div", { class: "bt-disc small" }, "🎧"),
+        h("p", { class: "p-prompt" }, "C'est quoi cette musique ?"),
+        h("form", { class: "num-form", onsubmit: send }, input, h("button", { class: "btn primary big", type: "submit" }, "Valider")),
+        h("p", { class: "muted small" }, "Écris l'artiste, le titre, ou les deux (bonus !). Une seule réponse : les premiers à trouver marquent le plus."),
+      );
+      setTimeout(() => input.focus(), 50);
+    },
+    answerLabel(pub, v) {
+      return "« " + v + " »";
+    },
+    revealText(pub, rev) {
+      return rev.titre + " · " + rev.artiste;
+    },
+  },
+};
+
+// Raccourci clavier P : lecture / pause pendant l'écoute
+globalThis.addEventListener?.("keydown", (e) => {
+  if (e.code === "KeyP" && e.target.tagName !== "INPUT") document.querySelector(".bt-play")?.click();
+});
