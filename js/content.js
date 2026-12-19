@@ -12,6 +12,26 @@
 export const TITRE_FINAL = "Bonne année !";
 
 // ---------------------------------------------------------------------
+//  DUELS DE TITRES : { a:{ label, sub (artiste), value (écoutes), spotify:"track/ID", img }, b:{...} }
+// ---------------------------------------------------------------------
+export const TITRES = [
+  {
+    a: { label: "Savoir aimer", sub: "Florent Pagny", value: 54448412 },
+    b: { label: "Allumer le feu", sub: "Johnny Hallyday", value: 39810902 },
+  },
+];
+
+// ---------------------------------------------------------------------
+//  DUELS D'ARTISTES : { a:{ label, value (auditeurs mensuels), spotify:"artist/ID", song:"track/ID", songName, img }, b }
+// ---------------------------------------------------------------------
+export const ARTISTES = [
+  {
+    a: { label: "Johnny Hallyday", value: 2000000, spotify: "artist/2HALYSe657tNJ1iKVXP2xA" },
+    b: { label: "Florent Pagny", value: 985000, spotify: "artist/0g7hZVprd3orBpMrSLWeJ9" },
+  },
+];
+
+// ---------------------------------------------------------------------
 //  CATALOGUE « Le hit de l'année » : pour chaque année, 3 à 6 chansons sorties cette année-là.
 //  value = nombre total d'écoutes Spotify. Le jeu en tire 4 au hasard par année.
 //  EXEMPLES FICTIFS À REMPLACER.
@@ -35,40 +55,26 @@ export const ANNEES = {
 export const PLAYLIST = [
   {
     type: "hitannee",
-    title: "Le hit des années 80",
-    decennie: 1980,          // ou  annee: 1985  ou  annees: [1985, 1992, 2003]
-    duration: 20,
-    // ordre: "hasard",      // par défaut les années défilent dans l'ordre
+    title: "Le hit de l'année",
+    choisir: "Choisis une décennie",   // l'animateur choisit la décennie au lancement
+    duration: 0,                        // 0 = pas de chrono
   },
   {
     type: "plusoumoins",
-    title: "Le plus écouté",
-    prompt: "Lequel est le plus écouté sur Spotify ?",
-    metric: "Nombre total d'écoutes",
-    duration: 15,
-    pairs: [
-      {
-        a: { label: "Savoir aimer", sub: "Florent Pagny", value: 54448412 },
-        b: { label: "Allumer le feu", sub: "Johnny Hallyday", value: 39810902 },
-      },
-      // EXEMPLES À REMPLACER par tes propres paires (chiffres fictifs) :
-      {
-        a: { label: "Titre exemple 1", sub: "Artiste 1", value: 120000000 },
-        b: { label: "Titre exemple 2", sub: "Artiste 2", value: 85000000 },
-      },
-    ],
+    title: "Quel titre est le plus écouté ?",
+    prompt: "Quel titre est le plus écouté sur Spotify ?",
+    metric: "Nombre total d'écoutes sur Spotify",
+    duration: 0,
+    max: 10,                            // 10 questions tirées au hasard parmi les paires
+    pairs: TITRES,
   },
   {
     type: "plusoumoins",
-    title: "Le plus d'auditeurs",
-    prompt: "Qui a le plus d'auditeurs mensuels ?",
-    metric: "Auditeurs mensuels Spotify",
-    duration: 12,
-    pairs: [
-      {
-        a: { label: "Johnny Hallyday", value: 2000000, spotify: "artist/2HALYSe657tNJ1iKVXP2xA" },
-        b: { label: "Florent Pagny", value: 985000, spotify: "artist/0g7hZVprd3orBpMrSLWeJ9" },
-      },
-    ],
+    title: "Quel artiste est le plus écouté ?",
+    prompt: "Quel artiste a le plus d'auditeurs sur Spotify ?",
+    metric: "Auditeurs mensuels sur Spotify",
+    duration: 0,
+    max: 10,
+    pairs: ARTISTES,
   },
 ];

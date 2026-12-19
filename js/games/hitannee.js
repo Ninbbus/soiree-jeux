@@ -1,8 +1,13 @@
-// Mini-jeu « Le hit de l'année » : pour chaque année, trouver la chanson la plus écoutée parmi 4.
-import { h, fmt, shuffle, speedPoints, countUp } from "../util.js";
+// Mini-jeu « Le hit de l'année » : l'animateur choisit une décennie, puis une question par année :
+// quelle chanson sortie cette année-là est la plus écoutée sur Spotify ?
+import { h, fmt, shuffle, speedPoints, countUp, player, cover } from "../util.js";
 import { ANNEES } from "../content.js";
 
 const L = ["A", "B", "C", "D", "E", "F"];
+export const DECENNIES = [1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020];
+export const decadeLabel = (d) => "années " + (d < 2000 ? String(d).slice(2) : d);
+
+const yearsOf = (d) => Object.keys(ANNEES).map(Number).filter((y) => y >= d && y < d + 10 && (ANNEES[y] || []).length >= 2).sort((a, b) => a - b);
 
 export default {
   type: "hitannee",
@@ -10,20 +15,29 @@ export default {
   label: "Hit de l'année",
   defaults: {
     title: "Le hit de l'année",
-    rules: "Une année s'affiche avec plusieurs chansons sorties cette année-là. Trouve celle qui a le plus d'écoutes sur Spotify. Plus tu réponds vite, plus tu marques.",
-    duration: 20,
+    rules: "Pour chaque année de la décennie, 4 chansons sorties cette année-là. Trouve celle qui a le plus d'écoutes sur Spotify.",
+    duration: 0,
     prompt: "Quelle chanson de {annee} est la plus écoutée ?",
   },
 
-  // cfg.annee: 1985  |  cfg.annees: [1985, 1999]  |  cfg.decennie: 1980  (sinon toutes les années du catalogue)
+  // L'animateur choisit une décennie au lancement (menu).
+  options(cfg) {
+    return DECENNIES.map((d) => ({ key: String(d), label: decadeLabel(d), n: yearsOf(d).length, opts: { decennie: d } }));
+  },
+  titleFor(cfg) {
+    return cfg.decennie != null ? "Le hit des " + decadeLabel(cfg.decennie) : cfg.title || this.defaults.title;
+  },
+
+  // cfg.decennie: 1990  |  cfg.annee: 1985  |  cfg.annees: [1985, 1999]
   buildRounds(cfg) {
-    const all = Object.keys(ANNEES).map(Number).sort((a, b) => a - b);
-    let years = all;
+    let years;
     if (cfg.annee) years = [cfg.annee];
     else if (cfg.annees) years = cfg.annees;
-    else if (cfg.decennie != null) years = all.filter((y) => y >= cfg.decennie && y < cfg.decennie + 10);
-    years = years.filter((y) => ANNEES[y] && ANNEES[y].length >= 2);
+    else if (cfg.decennie != null) years = yearsOf(cfg.decennie);
+    else years = Object.keys(ANNEES).map(Number).sort((a, b) => a - b);
+    years = years.filter((y) => (ANNEES[y] || []).length >= 2);
     if (cfg.ordre === "hasard") years = shuffle(years);
+    if (cfg.max) years = years.slice(0, cfg.max);
     const prompt = cfg.prompt || this.defaults.prompt;
     return years.map((y) => {
       const opts = shuffle(ANNEES[y]).slice(0, cfg.choix || 4);
@@ -32,7 +46,7 @@ export default {
           annee: y,
           prompt: prompt.replace("{annee}", y),
           metric: cfg.metric || "Nombre total d'écoutes sur Spotify",
-          opts: opts.map((o) => ({ label: o.label, sub: o.sub || "", spotify: o.spotify || "" })),
+          opts: opts.map((o) => ({ label: o.label, sub: o.sub || "", spotify: o.spotify || "", youtube: o.youtube || "", img: o.img || "" })),
         },
         secret: { values: opts.map((o) => o.value) },
       };
@@ -56,33 +70,33 @@ export default {
   host: {
     question(el, pub) {
       el.append(
-        h("div", { class: "year" }, pub.annee),
-        h("h2", { class: "prompt" }, pub.prompt),
+        h("div", { class: "yhead" }, h("div", { class: "year" }, pub.annee), h("h2", { class: "prompt" }, pub.prompt)),
         h("div", { class: "opts n" + pub.opts.length }, pub.opts.map((o, i) =>
           h("div", { class: "opt opt-" + i },
-            h("div", { class: "letter" }, L[i]),
+            h("div", { class: "cover-wrap" }, cover(o, "thumb"), h("div", { class: "letter" }, L[i])),
             h("div", { class: "otext" }, h("div", { class: "label" }, o.label), o.sub ? h("div", { class: "sub" }, o.sub) : null),
-            o.spotify ? h("iframe", { class: "spotify mini", src: "https://open.spotify.com/embed/" + o.spotify + "?theme=0", allow: "autoplay; encrypted-media", loading: "lazy" }) : null))),
+            player(o, "mini")))),
       );
     },
     reveal(el, pub, rev) {
-      // classement des propositions, du plus écouté au moins écouté
+      // les propositions classées, de la plus écoutée à la moins écoutée
       const order = pub.opts.map((o, i) => ({ ...o, i, v: rev.values[i], n: rev.counts[i] })).sort((a, b) => b.v - a.v);
       const max = order[0].v || 1;
       el.append(
-        h("div", { class: "year" }, pub.annee),
-        h("p", { class: "metric" }, pub.metric),
+        h("div", { class: "yhead" }, h("div", { class: "year" }, pub.annee), h("p", { class: "metric" }, pub.metric)),
         h("div", { class: "ranklist" }, order.map((o, k) => {
           const num = h("span", { class: "rnum" }, "0");
           const row = h("div", { class: "rrow" + (o.v === rev.best ? " win" : ""), style: `animation-delay:${(order.length - 1 - k) * 250}ms` },
+            h("div", { class: "rbar", style: `width:${(o.v / max) * 100}%` }),
             h("span", { class: "letter opt-" + o.i }, L[o.i]),
+            cover(o, "row"),
             h("span", { class: "rlabel" }, o.label, o.sub ? h("small", {}, "  " + o.sub) : null),
             h("span", { class: "rvotes muted" }, o.n + (o.n > 1 ? " votes" : " vote")),
-            num,
-            h("div", { class: "rbar", style: `width:${(o.v / max) * 100}%` }));
+            num);
           setTimeout(() => countUp(num, o.v), (order.length - 1 - k) * 250);
           return row;
         })),
+        player(order[0], "compact winner-player") || "",
       );
     },
   },
@@ -94,7 +108,8 @@ export default {
         h("p", { class: "p-prompt" }, "La plus écoutée ?"),
         h("div", { class: "pgrid" }, pub.opts.map((o, i) =>
           h("button", { class: "choice small-choice opt-" + i, onclick: () => submit(String(i)) },
-            h("b", {}, L[i]), h("span", {}, o.label), o.sub ? h("small", {}, o.sub) : null))),
+            o.img ? h("img", { class: "pcover", src: o.img, alt: "", referrerpolicy: "no-referrer" }) : h("b", {}, L[i]),
+            h("span", {}, o.label), o.sub ? h("small", {}, o.sub) : null))),
       );
     },
     answerLabel(pub, v) {

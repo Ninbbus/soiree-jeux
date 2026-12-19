@@ -190,3 +190,49 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .mini-board .rank { color: var(--gold); font-weight: 900; }
 .mini-board .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .mini-board .score { font-weight: 800; }
+
+/* ============================================================ MÉDIAS : pochettes + lecteurs */
+.cover { display: block; object-fit: cover; border-radius: 12px; background: var(--bg2); box-shadow: 0 8px 30px rgba(0,0,0,.4); }
+.cover.missing { background: linear-gradient(135deg, var(--panel), var(--bg2)); }
+
+.cover-wrap { position: relative; display: inline-block; }
+.cover-wrap .letter { position: absolute; top: -.6em; left: -.6em; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+.cover.big { width: min(24vh, 15vw); height: min(24vh, 15vw); }
+.cover.thumb { width: 11vh; height: 11vh; }
+.cover.row { width: 2.6em; height: 2.6em; border-radius: 8px; box-shadow: none; }
+.media { border: 0; border-radius: 12px; width: 100%; }
+.media.compact { height: 80px; margin-top: .5em; }
+.media.mini { height: 80px; grid-column: 1 / -1; }
+.media.yt.compact, .media.yt.mini { height: 120px; }
+.winner-player { max-width: 520px; margin: .8em auto 0; display: block; }
+
+/* duel : la carte s'adapte avec la pochette */
+.duel .card { padding: 1em 1.2em .9em; }
+.duel .card .label { font-size: 1.7em; }
+.phase-reveal .duel .card .big-num { font-size: 2.2em; }
+
+/* hit de l'année : 4 propositions avec pochette */
+.yhead { display: flex; align-items: baseline; justify-content: center; gap: .6em; flex-wrap: wrap; }
+.yhead .year { font-size: 3.2em; }
+.yhead .prompt { font-size: 1.6em; }
+.opt { grid-template-columns: auto 1fr; padding: .7em 1em; gap: .5em 1em; }
+.opt .label { font-size: 1.3em; }
+.rrow { grid-template-columns: auto auto 1fr auto 9em; padding: .45em 1em; }
+.rrow .letter { position: relative; z-index: 1; }
+
+/* téléphone : pochette dans les boutons */
+.pcover { width: 72px; height: 72px; border-radius: 10px; object-fit: cover; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+.small-choice .pcover { width: 56px; height: 56px; }
+
+/* fenêtre de choix de la décennie */
+.modal { position: fixed; inset: 0; background: rgba(8,5,20,.75); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.modal-box { background: var(--bg2); border: 1px solid var(--line); border-radius: 20px; padding: 1.5em 2em; width: min(900px, 90vw); text-align: center; }
+.modal-box h2 { margin: 0; }
+.opt-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8em; margin: 1em 0 1.2em; }
+.opt-btn { background: var(--panel); border: 2px solid var(--line); border-radius: 14px; padding: .9em; display: flex; flex-direction: column; gap: .2em; align-items: center; }
+.opt-btn:hover:not(:disabled) { border-color: var(--gold); }
+.opt-btn .olabel { font-size: 1.4em; font-weight: 800; }
+.opt-btn small { color: var(--muted); }
+.opt-btn.done { border-color: color-mix(in srgb, var(--ok) 50%, transparent); }
+.opt-btn:disabled { opacity: .35; cursor: default; }
+.timer-space { height: 10px; margin: .6em 0 1em; }

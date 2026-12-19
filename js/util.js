@@ -35,6 +35,7 @@ export function shuffle(a) {
 
 // Points standard : 500 si bonne réponse + jusqu'à 500 de bonus selon la vitesse.
 export function speedPoints(answerAt, startedAt, durationS) {
+  if (!durationS) return 1000; // sans chrono : 1000 points par bonne réponse
   const t = Math.max(0, (answerAt - startedAt) / 1000);
   const left = Math.max(0, 1 - t / durationS);
   return 500 + Math.round(500 * left);
@@ -58,4 +59,45 @@ export function countUp(el, target, ms = 1200) {
     if (k < 1) requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
+}
+
+// ------------------------------------------------------------------ Médias (pochette + lecteur)
+// item : { spotify: "track/ID" | "artist/ID", song: "track/ID" (chanson jouée pour un artiste),
+//          youtube: "ID vidéo", img: "https://..." (pochette ou photo) }
+
+// Lecteur : YouTube si renseigné, sinon Spotify (la chanson de l'artiste, ou le titre lui-même).
+export function player(item, cls = "") {
+  if (item.youtube)
+    return h("iframe", { class: "media yt " + cls, src: "https://www.youtube-nocookie.com/embed/" + item.youtube, allow: "autoplay; encrypted-media; picture-in-picture", allowfullscreen: true, loading: "lazy" });
+  const track = item.song || item.spotify;
+  if (!track) return null;
+  return h("iframe", { class: "media spotify " + cls, src: "https://open.spotify.com/embed/" + track + "?utm_source=generator&theme=0", allow: "autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture", loading: "lazy" });
+}
+
+// Pochette : image fournie, sinon demandée à Spotify (oEmbed) et gardée en cache.
+// Pochette par défaut : une note de musique (pas d'icône d'image cassée).
+const NOTE = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#251c47"/><text x="50" y="66" font-size="48" text-anchor="middle" fill="#6d5fa6">♪</text></svg>');
+
+export function cover(item, cls = "") {
+  const img = h("img", { class: "cover " + cls, alt: "", referrerpolicy: "no-referrer", src: NOTE });
+  img.addEventListener("error", () => { if (img.src !== NOTE) img.src = NOTE; });
+  const ref = item.spotify || item.song;
+  if (item.img) img.src = item.img;
+  else if (ref) oembedThumb(ref).then((u) => { if (u) img.src = u; });
+  return img;
+}
+
+const thumbCache = (() => { try { return JSON.parse(localStorage.getItem("sj-thumbs")) || {}; } catch { return {}; } })();
+async function oembedThumb(ref) {
+  if (thumbCache[ref]) return thumbCache[ref];
+  try {
+    const r = await fetch("https://open.spotify.com/oembed?url=" + encodeURIComponent("https://open.spotify.com/" + ref));
+    const j = await r.json();
+    if (j.thumbnail_url && /^https:\/\//.test(j.thumbnail_url)) {
+      thumbCache[ref] = j.thumbnail_url;
+      try { localStorage.setItem("sj-thumbs", JSON.stringify(thumbCache)); } catch {}
+      return j.thumbnail_url;
+    }
+  } catch {}
+  return null;
 }

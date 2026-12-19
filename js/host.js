@@ -73,34 +73,60 @@ const gameOf = (gi) => GAMES[PLAYLIST[gi].type];
 // Menu : l'animateur choisit le jeu. played = jeux déjà joués, play = compteur de manches.
 const goMenu = () => setState({ phase: "menu", played: state.played || [], play: state.play || 0 });
 
-async function goIntro(gi) {
-  const cfg = cfgOf(gi), game = gameOf(gi);
+// opt : variante choisie au lancement (ex. une décennie) -> { key, opts }
+async function goIntro(gi, opt) {
+  const game = gameOf(gi);
+  const cfg = { ...cfgOf(gi), ...(opt ? opt.opts : {}) };
   rounds = game.buildRounds(cfg);
   save();
-  const played = [...new Set([...(state.played || []), gi])];
+  const key = opt ? `${gi}:${opt.key}` : String(gi);
+  const played = [...new Set([...(state.played || []), key])];
+  const play = (state.play || 0) + 1;
   await setState({
-    phase: "intro", gi, ri: -1, played, play: (state.play || 0) + 1,
-    game: { type: cfg.type, title: cfg.title || game.defaults.title, rules: cfg.rules || game.defaults.rules, n: rounds.length, index: played.length, total: PLAYLIST.length },
+    phase: "intro", gi, ri: -1, played, play, opts: opt ? opt.opts : null,
+    game: { type: cfg.type, title: game.titleFor ? game.titleFor(cfg) : cfg.title || game.defaults.title, rules: cfg.rules || game.defaults.rules, n: rounds.length, index: play },
     before: { ...scores },
   });
 }
 
-async function pickGame(gi) {
+const isPlayed = (key) => (state.played || []).includes(key);
+
+async function pickGame(gi, opt) {
   if (busy || state.phase !== "menu") return;
-  if ((state.played || []).includes(gi) && !confirm("Ce jeu a déjà été joué. Le relancer ? Les points s'ajoutent au score.")) return;
+  const g = gameOf(gi);
+  if (g.options && !opt) return showOptions(gi);
+  if (isPlayed(opt ? `${gi}:${opt.key}` : String(gi)) && !confirm("Déjà joué. Le relancer ? Les points s'ajoutent au score.")) return;
   busy = true;
-  try { await goIntro(gi); } finally { busy = false; }
+  try { await goIntro(gi, opt); } finally { busy = false; }
 }
 
-const nextUnplayed = () => PLAYLIST.findIndex((_, i) => !(state.played || []).includes(i));
+// Espace dans le menu : premier jeu simple (sans variante) pas encore joué.
+const nextUnplayed = () => PLAYLIST.findIndex((c, i) => !GAMES[c.type].options && !isPlayed(String(i)));
+
+// Choix de la variante (décennie…) dans une fenêtre par-dessus le menu.
+function showOptions(gi) {
+  const cfg = cfgOf(gi), g = gameOf(gi);
+  const close = () => modal.remove();
+  const modal = h("div", { class: "modal", onclick: (e) => e.target === modal && close() },
+    h("div", { class: "modal-box" },
+      h("h2", {}, (g.icon || "") + "  " + (cfg.title || g.defaults.title)),
+      h("p", { class: "muted" }, cfg.choisir || "Choisis une décennie"),
+      h("div", { class: "opt-grid" }, g.options(cfg).map((o) =>
+        h("button", { class: "opt-btn" + (isPlayed(`${gi}:${o.key}`) ? " done" : ""), disabled: !o.n, onclick: () => { close(); pickGame(gi, o); } },
+          h("span", { class: "olabel" }, o.label),
+          h("small", {}, o.n ? `${o.n} question${o.n > 1 ? "s" : ""}` : "pas encore de contenu"),
+          isPlayed(`${gi}:${o.key}`) ? h("small", { class: "gdone" }, "✓ joué") : null))),
+      h("button", { class: "btn", onclick: close }, "Annuler")));
+  stage.append(modal);
+}
 
 async function goQuestion(ri) {
-  const cfg = cfgOf(state.gi), game = gameOf(state.gi);
+  const cfg = { ...cfgOf(state.gi), ...(state.opts || {}) }, game = gameOf(state.gi);
   await setState({
     ...state, phase: "question", ri,
     roundKey: `p${state.play || 0}g${state.gi}r${ri}`,
     q: rounds[ri].pub,
-    duration: cfg.duration || game.defaults.duration,
+    duration: cfg.duration ?? game.defaults.duration ?? 0,
     startedAt: store.TS,
     reveal: null, last: null, answers: null,
   });
@@ -156,13 +182,15 @@ async function kick(uid) {
 // Révélation automatique : temps écoulé ou tout le monde a répondu.
 setInterval(() => {
   if (state.phase !== "question" || typeof state.startedAt !== "number") return;
+  const n = Object.keys(players).length;
+  if (n > 0 && nAnswers >= n) return next();
+  if (!state.duration) return; // sans chrono : on attend toutes les réponses ou la touche Espace
   const left = state.startedAt + state.duration * 1000 - store.now();
   const bar = $("#timer-fill");
   if (bar) bar.style.width = Math.max(0, (left / (state.duration * 1000)) * 100) + "%";
   const sec = $("#timer-sec");
   if (sec) sec.textContent = Math.max(0, Math.ceil(left / 1000));
-  const n = Object.keys(players).length;
-  if (left < -400 || (n > 0 && nAnswers >= n)) next();
+  if (left < -400) next();
 }, 200);
 
 // ------------------------------------------------------------------ Affichage
@@ -231,17 +259,25 @@ function menu() {
     h("div", { class: "menu" },
       h("div", { class: "menu-main" },
         h("h1", { class: "title" }, "Choisis le prochain jeu"),
-        h("p", { class: "muted" }, played.length ? `${played.length} jeu${played.length > 1 ? "x" : ""} joué${played.length > 1 ? "s" : ""} sur ${PLAYLIST.length}` : "Clique sur un jeu pour le lancer."),
+        h("p", { class: "muted" }, state.play ? `${state.play} manche${state.play > 1 ? "s" : ""} jouée${state.play > 1 ? "s" : ""}` : "Clique sur un jeu pour le lancer."),
         h("div", { class: "games" }, PLAYLIST.map((cfg, gi) => {
           const g = GAMES[cfg.type];
-          let n = 0;
-          try { n = g.buildRounds(cfg).length; } catch {}
-          const done = played.includes(gi);
-          return h("button", { class: "game-card" + (done ? " done" : ""), onclick: () => pickGame(gi) },
+          let meta, done;
+          if (g.options) {
+            const nDone = played.filter((k) => k.startsWith(gi + ":")).length;
+            meta = cfg.choisir || "Choisir une décennie";
+            done = nDone ? `✓ ${nDone} jouée${nDone > 1 ? "s" : ""}` : null;
+          } else {
+            let n = 0;
+            try { n = g.buildRounds(cfg).length; } catch {}
+            meta = `${n} question${n > 1 ? "s" : ""}`;
+            done = played.includes(String(gi)) ? "✓ joué" : null;
+          }
+          return h("button", { class: "game-card" + (done && !g.options ? " done" : ""), onclick: () => pickGame(gi) },
             h("div", { class: "gicon" }, g.icon || "🎲"),
             h("div", { class: "gtitle" }, cfg.title || g.defaults.title),
             h("div", { class: "gtype muted" }, g.label || g.defaults.title),
-            h("div", { class: "gmeta" }, `${n} question${n > 1 ? "s" : ""}`, done ? h("span", { class: "gdone" }, "✓ joué") : null));
+            h("div", { class: "gmeta" }, meta, done ? h("span", { class: "gdone" }, done) : null));
         }))),
       top.length && top.some((p) => p.score > 0)
         ? h("div", { class: "menu-side" },
@@ -255,7 +291,7 @@ function menu() {
 function intro() {
   const g = state.game;
   stage.append(h("div", { class: "intro" },
-    h("p", { class: "kicker" }, `Jeu ${g.index} / ${g.total}`),
+    h("p", { class: "kicker" }, `Manche ${g.index}`),
     h("h1", { class: "title" }, g.title),
     h("p", { class: "rules" }, g.rules),
     h("p", { class: "muted" }, `${g.n} question${g.n > 1 ? "s" : ""}`)));
@@ -268,8 +304,8 @@ function question() {
     h("div", { class: "qhead" },
       h("span", { class: "kicker" }, `${g.title} · question ${state.ri + 1} / ${g.n}`),
       h("span", { id: "answer-count", class: "kicker" }, ""),
-      h("span", { id: "timer-sec", class: "timer-sec" }, state.duration)),
-    h("div", { class: "timer" }, h("div", { id: "timer-fill", class: "timer-fill" })),
+      state.duration ? h("span", { id: "timer-sec", class: "timer-sec" }, state.duration) : h("span")),
+    state.duration ? h("div", { class: "timer" }, h("div", { id: "timer-fill", class: "timer-fill" })) : h("div", { class: "timer-space" }),
     box);
   GAMES[g.type].host.question(box, state.q);
 }
@@ -328,7 +364,7 @@ function renderControls() {
   const g = state.game;
   const label = {
     lobby: "Ouvrir le menu des jeux",
-    menu: nextUnplayed() >= 0 ? "Lancer le prochain jeu" : "Tous les jeux sont joués",
+    menu: nextUnplayed() >= 0 ? "Lancer le prochain jeu" : "Clique sur un jeu",
     intro: "Première question",
     question: "Révéler maintenant",
     reveal: g && state.ri + 1 < g.n ? "Question suivante" : "Voir le classement",

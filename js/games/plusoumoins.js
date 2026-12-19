@@ -1,15 +1,5 @@
-// Mini-jeu « Plus ou moins » : deux artistes ou deux titres, lequel a le plus gros chiffre ?
-import { h, fmt, shuffle, speedPoints, countUp } from "../util.js";
-
-const embed = (spotify) =>
-  spotify
-    ? h("iframe", {
-        class: "spotify",
-        src: "https://open.spotify.com/embed/" + spotify + "?utm_source=generator&theme=0",
-        allow: "autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture",
-        loading: "lazy",
-      })
-    : null;
+// Mini-jeu « Plus ou moins » : deux titres ou deux artistes, lequel a le plus gros chiffre ?
+import { h, fmt, shuffle, speedPoints, countUp, player, cover } from "../util.js";
 
 export default {
   type: "plusoumoins",
@@ -17,17 +7,18 @@ export default {
   label: "Plus ou moins",
   defaults: {
     title: "Plus ou moins",
-    rules: "Deux propositions s'affichent. Choisis celle qui a le plus gros chiffre sur Spotify. Plus tu réponds vite, plus tu marques.",
-    duration: 15,
+    rules: "Deux propositions s'affichent. Choisis celle qui a le plus gros chiffre sur Spotify.",
+    duration: 0,
   },
 
-  // cfg.pairs : [{ a:{label, sub, value, spotify}, b:{...}, metric? }]
+  // cfg.pairs : [{ a:{label, sub, value, spotify, song, youtube, img}, b:{...} }]   cfg.max : nombre de questions
   buildRounds(cfg) {
-    const pairs = cfg.shuffle === false ? cfg.pairs : shuffle(cfg.pairs);
+    let pairs = cfg.shuffle === false ? cfg.pairs : shuffle(cfg.pairs);
+    if (cfg.max) pairs = pairs.slice(0, cfg.max);
     return pairs.map((p) => {
       const swap = Math.random() < 0.5; // la bonne réponse n'est pas toujours à gauche
       const [a, b] = swap ? [p.b, p.a] : [p.a, p.b];
-      const pick = ({ label, sub, spotify }) => ({ label, sub: sub || "", spotify: spotify || "" });
+      const pick = (o) => ({ label: o.label, sub: o.sub || "", spotify: o.spotify || "", song: o.song || "", youtube: o.youtube || "", img: o.img || "", songName: o.songName || "" });
       return {
         pub: { a: pick(a), b: pick(b), metric: p.metric || cfg.metric || "", prompt: p.prompt || cfg.prompt || "Lequel est le plus haut ?" },
         secret: { values: { a: a.value, b: b.value } },
@@ -51,23 +42,20 @@ export default {
     question(el, pub) {
       el.append(
         h("h2", { class: "prompt" }, pub.prompt),
-        pub.metric ? h("p", { class: "metric" }, pub.metric) : null,
-        h("div", { class: "duel" },
-          card("A", pub.a, true),
-          h("div", { class: "vs" }, "VS"),
-          card("B", pub.b, true)),
+        pub.metric ? h("p", { class: "metric" }, pub.metric) : "",
+        h("div", { class: "duel" }, card("A", pub.a), h("div", { class: "vs" }, "VS"), card("B", pub.b)),
       );
     },
     reveal(el, pub, rev) {
       const va = h("div", { class: "big-num" }, "0");
       const vb = h("div", { class: "big-num" }, "0");
-      const ca = card("A", pub.a, false, va, rev.counts.a);
-      const cb = card("B", pub.b, false, vb, rev.counts.b);
+      const ca = card("A", pub.a, va, rev.counts.a);
+      const cb = card("B", pub.b, vb, rev.counts.b);
       if (rev.correct === "a" || rev.correct === "both") ca.classList.add("win");
       if (rev.correct === "b" || rev.correct === "both") cb.classList.add("win");
       el.append(
         h("h2", { class: "prompt" }, pub.prompt),
-        pub.metric ? h("p", { class: "metric" }, pub.metric) : null,
+        pub.metric ? h("p", { class: "metric" }, pub.metric) : "",
         h("div", { class: "duel" }, ca, h("div", { class: "vs" }, "VS"), cb),
       );
       countUp(va, rev.values.a);
@@ -77,11 +65,10 @@ export default {
 
   player: {
     question(el, pub, submit) {
-      el.append(
-        h("p", { class: "p-prompt" }, pub.prompt),
-        h("button", { class: "choice choice-a", onclick: () => submit("a") }, h("b", {}, "A"), h("span", {}, pub.a.label), pub.a.sub ? h("small", {}, pub.a.sub) : null),
-        h("button", { class: "choice choice-b", onclick: () => submit("b") }, h("b", {}, "B"), h("span", {}, pub.b.label), pub.b.sub ? h("small", {}, pub.b.sub) : null),
-      );
+      const btn = (k, o) => h("button", { class: "choice choice-" + k, onclick: () => submit(k) },
+        o.img ? h("img", { class: "pcover", src: o.img, alt: "", referrerpolicy: "no-referrer" }) : h("b", {}, k.toUpperCase()),
+        h("span", {}, o.label), o.sub ? h("small", {}, o.sub) : null);
+      el.append(h("p", { class: "p-prompt" }, pub.prompt), btn("a", pub.a), btn("b", pub.b));
     },
     answerLabel(pub, v) {
       return v === "a" ? pub.a.label : v === "b" ? pub.b.label : "";
@@ -93,12 +80,14 @@ export default {
   },
 };
 
-function card(letter, item, withPlayer, numEl, count) {
+// Carte du projecteur : pochette, nom, chiffre (à la révélation), lecteur.
+function card(letter, item, numEl, count) {
   return h("div", { class: "card card-" + letter.toLowerCase() },
-    h("div", { class: "letter" }, letter),
+    h("div", { class: "cover-wrap" }, cover(item, "big"), h("div", { class: "letter" }, letter)),
     h("div", { class: "label" }, item.label),
     item.sub ? h("div", { class: "sub" }, item.sub) : null,
+    item.songName ? h("div", { class: "sub small" }, "♪ " + item.songName) : null,
     numEl || null,
     count != null ? h("div", { class: "count" }, count + (count > 1 ? " votes" : " vote")) : null,
-    withPlayer ? embed(item.spotify) : null);
+    player(item, "compact"));
 }

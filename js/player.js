@@ -107,10 +107,10 @@ function render() {
       break;
     }
     case "intro":
-      box.append(h("p", { class: "kicker" }, `Jeu ${g.index} / ${g.total}`), h("h2", {}, g.title), h("p", { class: "rules" }, g.rules), h("p", { class: "muted" }, "Regarde l'écran, ça va commencer !"));
+      box.append(h("p", { class: "kicker" }, `Manche ${g.index}`), h("h2", {}, g.title), h("p", { class: "rules" }, g.rules), h("p", { class: "muted" }, "Regarde l'écran, ça va commencer !"));
       break;
     case "question":
-      box.append(h("div", { class: "timer" }, h("div", { id: "timer-fill", class: "timer-fill" })));
+      if (state.duration) box.append(h("div", { class: "timer" }, h("div", { id: "timer-fill", class: "timer-fill" })));
       if (myAnswer) box.append(h("div", { class: "sent" }, h("div", { class: "icon" }, "✓"), h("p", {}, "Réponse envoyée"), h("p", { class: "muted" }, game.player.answerLabel ? game.player.answerLabel(state.q, myAnswer) : "")));
       else if (timeUp()) box.append(h("div", { class: "sent" }, h("div", { class: "icon" }, "⏱"), h("p", {}, "Trop tard !")));
       else game.player.question(box, state.q, submit);
@@ -142,10 +142,10 @@ function render() {
   app.replaceChildren(box);
 }
 
-const timeUp = () => state.phase === "question" && typeof state.startedAt === "number" && store.now() > state.startedAt + state.duration * 1000;
+const timeUp = () => state.phase === "question" && state.duration > 0 && typeof state.startedAt === "number" && store.now() > state.startedAt + state.duration * 1000;
 
 setInterval(() => {
-  if (state.phase !== "question" || typeof state.startedAt !== "number") return;
+  if (state.phase !== "question" || !state.duration || typeof state.startedAt !== "number") return;
   const left = state.startedAt + state.duration * 1000 - store.now();
   const bar = $("#timer-fill");
   if (bar) bar.style.width = Math.max(0, (left / (state.duration * 1000)) * 100) + "%";
