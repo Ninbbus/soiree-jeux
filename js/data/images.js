@@ -4,9 +4,9 @@
 //
 //  Format d'une ligne :
 //    { categorie: "Personnages", reponse: "Mario", img: "img/mystere/mario.jpg" },
-//  Facultatif : choix: ["Luigi", "Wario", "Toad"]  -> les 3 mauvaises réponses proposées.
-//  Sans "choix", les mauvaises réponses sont tirées parmi les autres images de la même catégorie
-//  (prévoir au moins 4 images par catégorie).
+//  Facultatif : alias: ["Super Mario"]  -> autres réponses acceptées.
+//  La réponse tapée est acceptée malgré les accents, majuscules et petites fautes de frappe,
+//  et le nom de famille seul suffit pour une personne (« Zidane »).
 // =====================================================================
 
 export const IMAGES = [

@@ -133,13 +133,14 @@ async function goQuestion(ri) {
     q: rounds[ri].pub,
     duration: cfg.duration ?? game.defaults.duration ?? 0,
     startedAt: store.TS,
+    step: 0, stepAt: [store.TS], // étapes successives (jeux à dévoilement progressif)
     reveal: null, last: null, answers: null,
   });
 }
 
 async function goReveal() {
   const answers = (await store.get(R("answers/" + state.roundKey))) || {};
-  const { points, reveal } = gameOf(state.gi).score(rounds[state.ri], answers, { startedAt: state.startedAt, duration: state.duration });
+  const { points, reveal } = gameOf(state.gi).score(rounds[state.ri], answers, { startedAt: state.startedAt, duration: state.duration, stepAt: state.stepAt });
   const upd = { state: { ...state, phase: "reveal", reveal, last: points, answers: Object.fromEntries(Object.entries(answers).map(([u, a]) => [u, a.v])) } };
   for (const [uid, pts] of Object.entries(points)) upd["scores/" + uid] = (scores[uid] || 0) + pts;
   await store.update(R(), upd);
@@ -160,7 +161,11 @@ async function next() {
       const gi = nextUnplayed();
       if (gi >= 0) await goIntro(gi);
     } else if (p === "intro") await goQuestion(0);
-    else if (p === "question") await goReveal();
+    else if (p === "question") {
+      const g = gameOf(state.gi), st = state.step || 0;
+      if (g.steps && st < g.steps - 1) await setState({ ...state, step: st + 1, stepAt: [...(state.stepAt || []), store.TS] });
+      else await goReveal();
+    }
     else if (p === "reveal") await (state.ri + 1 < state.game.n ? goQuestion(state.ri + 1) : goScores());
     else if (p === "scores") await goMenu();
   } finally {
@@ -213,7 +218,7 @@ function render() {
   $("#nplayers").textContent = Object.keys(players).length + " joueur" + (Object.keys(players).length > 1 ? "s" : "");
   renderControls();
 
-  const key = [state.phase, state.gi, state.ri, state.phase === "menu" ? state.langue : ""].join("|");
+  const key = [state.phase, state.gi, state.ri, state.phase === "menu" ? state.langue : "", state.phase === "question" ? state.step || 0 : ""].join("|");
   if (key !== renderedKey) {
     renderedKey = key;
     stage.replaceChildren();
@@ -223,6 +228,8 @@ function render() {
   // éléments qui bougent sans tout redessiner (on ne recharge pas le lecteur Spotify)
   const list = $("#lobby-players");
   if (list) fillLobby(list);
+  const wn = $("#winners");
+  if (wn) fillWinners(wn);
   const ac = $("#answer-count");
   if (ac) ac.textContent = `${nAnswers} / ${Object.keys(players).length} réponses`;
 }
@@ -313,6 +320,15 @@ const hostCtx = () => ({
   players,
   get startedAt() { return typeof state.startedAt === "number" ? state.startedAt : store.now(); },
   now: () => store.now(),
+  get step() { return state.step || 0; },
+  // correction manuelle des points par l'animateur (ex. réponse tapée mal reconnue)
+  award: async (uid, delta, done) => {
+    const last = { ...(state.last || {}) };
+    last[uid] = Math.max(0, (last[uid] || 0) + delta);
+    if (!last[uid]) delete last[uid];
+    await store.update(R(), { ["scores/" + uid]: Math.max(0, (scores[uid] || 0) + delta), "state/last": last });
+    done && done();
+  },
 });
 
 function question() {
@@ -328,17 +344,20 @@ function question() {
   GAMES[g.type].host.question(box, state.q, hostCtx());
 }
 
+function fillWinners(el) {
+  const winners = Object.entries(state.last || {}).sort((a, b) => b[1] - a[1]);
+  el.replaceChildren(...(winners.length
+    ? winners.map(([uid, pts]) => h("span", { class: "chip ok" }, (players[uid]?.name || "?") + "  +" + fmt(pts)))
+    : [h("span", { class: "muted" }, "Personne n'a trouvé !")]));
+}
+
 function reveal() {
   const g = state.game;
   const box = h("div", { class: "question" });
-  const winners = Object.entries(state.last || {}).sort((a, b) => b[1] - a[1]);
   stage.append(
     h("div", { class: "qhead" }, h("span", { class: "kicker" }, `${g.title} · question ${state.ri + 1} / ${g.n}`)),
     box,
-    h("div", { class: "winners" },
-      winners.length
-        ? winners.map(([uid, pts]) => h("span", { class: "chip ok" }, (players[uid]?.name || "?") + "  +" + fmt(pts)))
-        : h("span", { class: "muted" }, "Personne n'a trouvé !")));
+    h("div", { id: "winners", class: "winners" }));
   GAMES[g.type].host.reveal(box, state.q, state.reveal, hostCtx());
 }
 
@@ -384,7 +403,11 @@ function renderControls() {
     lobby: "Ouvrir le menu des jeux",
     menu: nextUnplayed() >= 0 ? "Lancer le prochain jeu" : "Clique sur un jeu",
     intro: "Première question",
-    question: "Révéler maintenant",
+    question: (() => {
+      const gm = g && GAMES[g.type];
+      if (gm && gm.steps) return (state.step || 0) < gm.steps - 1 ? `Étape suivante (${(state.step || 0) + 2}/${gm.steps})` : "Révéler la réponse";
+      return "Révéler maintenant";
+    })(),
     reveal: g && state.ri + 1 < g.n ? "Question suivante" : "Voir le classement",
     scores: "Retour au menu des jeux",
     end: "Partie terminée",

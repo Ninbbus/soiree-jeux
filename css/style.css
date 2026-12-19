@@ -297,3 +297,24 @@ img.mystery { image-rendering: auto; }
 .mchoice.win { border-color: var(--ok); box-shadow: 0 0 30px color-mix(in srgb, var(--ok) 35%, transparent); }
 .mchoice.lose { opacity: .45; }
 .mchoice small { color: var(--muted); font-weight: 600; }
+
+/* image mystère : étapes et révélation */
+.msteps { display: flex; justify-content: center; gap: .6em; margin: .8em 0 .2em; }
+.mstep { padding: .4em .9em; border-radius: 12px; background: var(--panel); border: 2px solid var(--line); color: var(--muted); font-weight: 700; display: flex; flex-direction: column; align-items: center; line-height: 1.2; }
+.mstep small { font-weight: 600; font-size: .75em; }
+.mstep.on { border-color: var(--gold); color: var(--gold); transform: scale(1.08); }
+.mstep.past { opacity: .45; }
+.mreveal { display: grid; grid-template-columns: 1.4fr 1fr; gap: 2vw; align-items: center; flex: 1; min-height: 0; }
+.mreveal .mystery { max-height: 66vh; max-width: 100%; }
+.mside { text-align: left; }
+.manswer { font-size: 2.4em; margin: 0 0 .5em; color: var(--gold); }
+.mlist { display: flex; flex-direction: column; gap: .35em; max-height: 46vh; overflow: auto; }
+.mrow { display: grid; grid-template-columns: auto 1fr auto auto; gap: .7em; align-items: center; text-align: left; padding: .45em .8em; border-radius: 10px; background: var(--panel); border: 2px solid var(--line); }
+.mrow.good { border-color: color-mix(in srgb, var(--ok) 70%, transparent); }
+.mrow.bad { opacity: .75; }
+.mrow:hover { border-color: var(--gold); opacity: 1; }
+.mrow .mname { font-weight: 800; }
+.mrow .mval { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow .mpts { color: var(--ok); }
+.mrow.bad .mpts { color: var(--ko); }
+.text-input { font-size: 1.4em; }
