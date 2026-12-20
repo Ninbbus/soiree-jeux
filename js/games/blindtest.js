@@ -15,7 +15,7 @@ const songs = (fr, decs) => Object.entries(ANNEES).flatMap(([y, list]) =>
 const countDec = (fr, d) => songs(fr, [d]).length;
 function pool(cfg) {
   const CAT = { films: "Film", dessins: "Dessin animé", anime: "Anime" }[cfg.theme];
-  if (CAT) return BT_FILMS.filter((o) => o.cat === CAT).map((o) => ({ titre: o.titre, oeuvre: o.oeuvre, artiste: o.artiste, spotify: o.spotify || "", youtube: o.youtube || "", img: o.img || "", cat: o.cat, titreAffiche: o.titreAffiche, single: o.cat !== "Film" }));
+  if (CAT) return BT_FILMS.filter((o) => o.cat === CAT).map((o) => ({ titre: o.titre, oeuvre: o.oeuvre, artiste: o.artiste, spotify: o.spotify || "", youtube: o.youtube || "", img: o.img || "", cat: o.cat, titreAffiche: o.titreAffiche, alias: o.alias || [], single: o.cat !== "Film" }));
   const decs = cfg.decennies && cfg.decennies.length ? cfg.decennies : DECS;
   return songs(cfg.theme === "fr", decs).map((o) => ({ titre: o.label.replace(/\s*[\(\[].*$/, "").replace(/\s+-\s+.*$/, ""), artiste: o.sub, spotify: o.spotify, img: o.img, year: o.year }));
 }
@@ -34,6 +34,25 @@ function lev(a, b) {
     prev = cur;
   }
   return prev[n];
+}
+// version « phonétique » : l'orthographe compte peu (h muets, lettres doublées, y/i, k/c/q, ph/f…)
+const loose = (s) => clean(s).replace(/ph/g, "f").replace(/ou/g, "u").replace(/[kq]/g, "c").replace(/y/g, "i").replace(/z/g, "s")
+  .replace(/h/g, "").replace(/(.)\1+/g, "$1").replace(/(\w)(e|s|x)\b/g, "$1").replace(/ /g, "");
+// nom d'une œuvre (dessins animés, anime) : très tolérant — alias, nom court, fautes d'orthographe
+export function foundOeuvre(guess, item) {
+  const names = [item.oeuvre, ...(item.alias || [])];
+  if (item.titre && /[a-z]/i.test(item.titre)) names.push(item.titre); // le titre de la chanson marche aussi
+  const g = loose(guess);
+  if (g.length < 3) return false;
+  for (const n of names) {
+    if (found(guess, n)) return true;
+    const t = loose(n);
+    if (t.length < 3) continue;
+    if (g.includes(t) || (t.length >= 6 && t.includes(g) && g.length >= Math.max(5, t.length * 0.6))) return true;
+    const tol = t.length >= 12 ? 3 : t.length >= 7 ? 2 : t.length >= 4 ? 1 : 0;
+    if (lev(g, t) <= tol) return true;
+  }
+  return false;
 }
 // la cible apparaît-elle (à peu près) quelque part dans la réponse ?
 export function found(guess, target, person = false) {
@@ -54,7 +73,7 @@ export function found(guess, target, person = false) {
 const artistsOf = (a) => [a, ...String(a).split(/\s*(?:&|,|feat\.?|ft\.?| et | and | x )\s*/i)].filter((s) => s && s.length >= 2);
 export function judge(guess, s) {
   const titres = [s.titre, s.oeuvre].filter(Boolean);
-  if (s.single) { const ok = titres.some((t) => found(guess, t)); return { titre: ok, artiste: ok }; } // l'œuvre suffit
+  if (s.single) { const ok = foundOeuvre(guess, s); return { titre: ok, artiste: ok }; } // l'œuvre suffit
   return {
     titre: titres.some((t) => found(guess, t)),
     artiste: artistsOf(s.artiste).some((a) => found(guess, a, true)),
@@ -64,7 +83,7 @@ const ptsFor = (r, rank) => Math.round(((r.titre ? BASE.titre : 0) + (r.artiste 
 
 // ------------------------------------------------------------------ lecteurs cachés : Spotify (iFrame API) et YouTube (IFrame API)
 let apiP = null, ctrl = null, ctrlP = null, holder = null, curUri = null, onState = null, playing = false, startedUri = null;
-let ytP = null, yt = null, ytReady = null, ytId = null, active = "sp";
+let ytP = null, yt = null, ytReady = null, ytId = null, active = "sp", onYtError = null;
 let lastPos = 0;
 const LIMIT = 30000;   // durée d'écoute pendant la question (ms)
 let limitOn = false;   // la coupure à 30 s ne s'applique que pendant l'écoute
@@ -123,7 +142,7 @@ function ytApi() {
 function ytController(id) {
   ensureHolder();
   if (!ytReady) ytReady = ytApi().then((YT) => new Promise((res) => {
-    yt = new YT.Player("bt-yt", { videoId: id, width: "100%", height: "100%", playerVars: { rel: 0, modestbranding: 1, playsinline: 1 }, events: { onReady: () => res(yt) } });
+    yt = new YT.Player("bt-yt", { videoId: id, width: "100%", height: "100%", playerVars: { rel: 0, modestbranding: 1, playsinline: 1 }, events: { onReady: () => res(yt), onError: (e) => { if ([2, 5].includes(e.data)) return; markBlocked(ytId); onYtError && onYtError(ytId, e.data); } } });
     ytId = id;
   }));
   return ytReady.then((p) => {
@@ -165,6 +184,19 @@ function showPlayer(visible) {
 }
 const time = (ms) => { const s = Math.floor((ms || 0) / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 
+// vidéos YouTube qui ne passent pas (bloquées dans le pays, intégration interdite…) : mémorisées sur ce PC
+const BLOCK_KEY = "sj-yt-bloque";
+export function blocked() { try { return new Set(JSON.parse(localStorage.getItem(BLOCK_KEY) || "[]")); } catch { return new Set(); } }
+export function markBlocked(id) { try { const b = blocked(); b.add(id); localStorage.setItem(BLOCK_KEY, JSON.stringify([...b])); } catch {} }
+const toRound = (s) => ({ pub: { uri: s.spotify ? "spotify:" + s.spotify.replace("/", ":") : "", yt: s.youtube || "", single: !!s.single }, secret: s });
+// remplaçant pour une question dont la vidéo est bloquée : même thème, œuvre pas encore jouée
+function spare(rounds, cat) {
+  const used = new Set(rounds.map((r) => r.secret.oeuvre || r.secret.artiste)), bad = blocked();
+  const c = shuffle(pool({ theme: { "Dessin animé": "dessins", Anime: "anime", Film: "films" }[cat] }))
+    .find((s) => !used.has(s.oeuvre) && !(s.youtube && bad.has(s.youtube)));
+  return c ? toRound(c) : null;
+}
+
 export default {
   type: "blindtest",
   lives: 50, // réponses « illimitées » (plafond anti-abus)
@@ -203,15 +235,16 @@ export default {
   },
 
   buildRounds(cfg) {
-    const seenArtist = new Set(), list = [];
+    const seenArtist = new Set(), list = [], bad = blocked();
     for (const s of shuffle(pool(cfg))) {
+      if (s.youtube && bad.has(s.youtube)) continue; // vidéo bloquée en France / non intégrable
       if (list.length >= (cfg.max || 10)) break;
       const key = s.cat ? s.oeuvre : s.artiste; // un seul titre par artiste (ou par œuvre)
       if (seenArtist.has(key)) continue;
       seenArtist.add(key);
       list.push(s);
     }
-    return list.map((s) => ({ pub: { uri: s.spotify ? "spotify:" + s.spotify.replace("/", ":") : "", yt: s.youtube || "", single: !!s.single }, secret: s }));
+    return list.map(toRound);
   },
 
   score(round, answers) {
@@ -256,6 +289,12 @@ export default {
           msg));
       showPlayer(false);
       limitOn = true;
+      onYtError = pub.yt ? (id) => {
+        if (id !== pub.yt) return;
+        msg.textContent = "Cette vidéo est bloquée ici : on passe à un autre générique…";
+        setTimeout(() => ctx?.replaceRound && ctx.replaceRound((rounds, ri) => spare(rounds, rounds[ri].secret.cat))
+          .then((ok) => { if (!ok) msg.textContent = "Vidéo bloquée et plus de remplaçant : passe à la question suivante (Espace)."; }), 1200);
+      } : null;
       onState = (d) => {
         const pos = Math.min(d.position, LIMIT);
         const over = d.position >= LIMIT - 300;

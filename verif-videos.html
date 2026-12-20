@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vérification des vidéos du blind test</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+  body { padding: 32px; max-width: 900px; margin: 0 auto; }
+  .row { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-radius: 10px; background: rgba(255,255,255,.04); margin: 6px 0; }
+  .row .st { width: 140px; font-weight: 700; }
+  .ok { color: #4ade80; } .ko { color: #f87171; } .wait { color: #aaa; }
+  #yt-box { position: fixed; right: 16px; bottom: 16px; width: 320px; aspect-ratio: 16/9; opacity: .9; }
+  .bar { display: flex; gap: 12px; margin: 16px 0; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+  <h1 class="title">Vérification des génériques YouTube</h1>
+  <p class="muted">Lance ce test <b>sur le PC de la soirée</b> (même navigateur que la page animateur). Chaque vidéo est lancée quelques secondes, en muet. Celles qui sont bloquées (pays, intégration interdite, supprimées) sont retenues et ne sortiront plus jamais au blind test sur ce PC.</p>
+  <div class="bar">
+    <button class="btn primary" id="go">▶ Lancer la vérification</button>
+    <button class="btn" id="reset">Tout réautoriser</button>
+    <a class="btn" href="host.html">← Retour à l'animation</a>
+  </div>
+  <p id="sum" class="kicker"></p>
+  <div id="list"></div>
+  <div id="yt-box"><div id="yt"></div></div>
+<script type="module">
+import { BT_FILMS } from "./js/content.js";
+const KEY = "sj-yt-bloque";
+const get = () => { try { return new Set(JSON.parse(localStorage.getItem(KEY) || "[]")); } catch { return new Set(); } };
+const put = (s) => localStorage.setItem(KEY, JSON.stringify([...s]));
+const items = BT_FILMS.filter((o) => o.youtube);
+const list = document.getElementById("list"), sum = document.getElementById("sum");
+const rows = new Map();
+function draw() {
+  const bad = get();
+  list.replaceChildren(...items.map((o) => {
+    const r = document.createElement("div"); r.className = "row";
+    const st = document.createElement("span"); st.className = "st " + (bad.has(o.youtube) ? "ko" : "wait"); st.textContent = bad.has(o.youtube) ? "✗ bloquée" : "—";
+    const n = document.createElement("span"); n.textContent = o.oeuvre;
+    const a = document.createElement("a"); a.href = "https://www.youtube.com/watch?v=" + o.youtube; a.target = "_blank"; a.className = "muted small"; a.textContent = o.youtube;
+    r.append(st, n, a); rows.set(o.youtube, st); return r;
+  }));
+  sum.textContent = `${items.length} génériques · ${bad.size} bloqué(s) retenu(s) sur ce PC`;
+}
+draw();
+document.getElementById("reset").onclick = () => { localStorage.removeItem(KEY); draw(); };
+
+let player, cur = null, settle = null;
+const ready = new Promise((res) => {
+  window.onYouTubeIframeAPIReady = () => {
+    player = new YT.Player("yt", { width: "100%", height: "100%", playerVars: { mute: 1, playsinline: 1, rel: 0 },
+      events: {
+        onReady: () => { player.mute(); res(); },
+        onStateChange: (e) => { if (e.data === 1 && settle) settle("ok"); },
+        onError: (e) => { if (settle) settle("ko:" + e.data); },
+      } });
+  };
+  const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.body.append(s);
+});
+function test(id) {
+  return new Promise((res) => {
+    const t = setTimeout(() => { settle = null; res("?"); }, 12000);
+    settle = (v) => { clearTimeout(t); settle = null; res(v); };
+    cur = id; player.loadVideoById(id); player.mute();
+  });
+}
+document.getElementById("go").onclick = async (ev) => {
+  ev.target.disabled = true;
+  await ready;
+  let nOk = 0, nKo = 0, nUnk = 0;
+  for (const o of items) {
+    const st = rows.get(o.youtube); st.className = "st wait"; st.textContent = "test…";
+    const r = await test(o.youtube);
+    const bad = get();
+    if (r === "ok") { bad.delete(o.youtube); st.className = "st ok"; st.textContent = "✓ OK"; nOk++; }
+    else if (r === "?") { st.className = "st wait"; st.textContent = "? pas de réponse"; nUnk++; }
+    else { bad.add(o.youtube); st.className = "st ko"; st.textContent = "✗ bloquée"; nKo++; }
+    put(bad);
+    sum.textContent = `${nOk} OK · ${nKo} bloquée(s) · ${nUnk} sans réponse`;
+  }
+  player.stopVideo();
+  sum.textContent = `Terminé : ${nOk} OK · ${nKo} bloquée(s), retirée(s) du jeu · ${nUnk} sans réponse (relance si besoin)`;
+  ev.target.disabled = false;
+};
+</script>
+</body>
+</html>

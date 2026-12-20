@@ -175,7 +175,7 @@ async function goQuestion(ri) {
   const cfg = { ...cfgOf(state.gi), ...(state.opts || {}) }, game = gameOf(state.gi);
   await setState({
     ...state, phase: "question", ri,
-    roundKey: `p${state.play || 0}g${state.gi}r${ri}`,
+    roundKey: `p${state.play || 0}g${state.gi}r${ri}` + (rounds[ri].v ? "v" + rounds[ri].v : ""),
     q: rounds[ri].pub,
     duration: cfg.duration ?? game.defaults.duration ?? 0,
     startedAt: store.TS,
@@ -369,6 +369,16 @@ const hostCtx = () => ({
   get startedAt() { return typeof state.startedAt === "number" ? state.startedAt : store.now(); },
   now: () => store.now(),
   get step() { return state.step || 0; },
+  // remplace la question en cours (ex. vidéo bloquée) et la relance
+  replaceRound: async (fn) => {
+    if (state.phase !== "question") return false;
+    const nr = fn(rounds, state.ri);
+    if (!nr) return false;
+    nr.v = (rounds[state.ri].v || 0) + 1; // nouvelle clé de réponses
+    rounds[state.ri] = nr; save();
+    await goQuestion(state.ri);
+    return true;
+  },
   // correction manuelle des points par l'animateur (ex. réponse tapée mal reconnue)
   award: async (uid, delta, done) => {
     const last = { ...(state.last || {}) };
@@ -469,6 +479,7 @@ function renderControls() {
     p !== "lobby" ? h("button", { class: "btn", onclick: restart }, "Recommencer") : null,
     h("button", { class: "btn", onclick: () => confirm("Créer une nouvelle salle ? Les joueurs devront rescanner le QR.") && createRoom() }, "Nouvelle salle"),
     store.mode === "local" ? h("a", { class: "btn", href: joinUrl(), target: "_blank", rel: "noopener" }, "+ Joueur test") : null,
+    ["lobby", "menu"].includes(p) ? h("a", { class: "btn", href: "verif-videos.html", target: "_blank", rel: "noopener" }, "🔍 Vérifier les vidéos") : null,
     h("span", { class: "muted small keys" }, "Espace : suivant · F : plein écran · H : masquer"),
   ].filter(Boolean));
 }
