@@ -3,29 +3,48 @@ import { h, fmt, shuffle, speedPoints, rankPoints, countUp, player, cover } from
 import { ANNEES, ARTISTES } from "../content.js";
 
 // Paires tirées au hasard dans un catalogue : deux propositions assez proches pour que ce soit dur.
+// Toujours français contre français, ou international contre international.
+// Pour les titres, les questions tournent sur les décennies pour varier les époques.
 function makePairs(pool, n) {
   const used = new Set(), out = [];
-  const who = (o) => o.artistKey || o.label;
+  const who = (o) => String(o.artistKey || o.label).replace(/^Maître /, "");
+  const dec = (o) => (o.year ? Math.floor(o.year / 10) * 10 : 0);
+  const ratio = (a, b) => Math.max(a.value, b.value) / Math.min(a.value, b.value);
+  const findB = (a, lo, hi) => {
+    const c = pool.filter((b) => b !== a && !used.has(b) && !!b.fr === !!a.fr && who(b) !== who(a) && b.value !== a.value && ratio(a, b) >= lo && ratio(a, b) <= hi);
+    // de préférence une autre décennie que A
+    const other = c.filter((b) => dec(b) !== dec(a));
+    const list = other.length ? other : c;
+    return list.length ? list[Math.floor(Math.random() * list.length)] : null;
+  };
+  // ordre de tirage de A : une décennie différente à chaque question, et alternance français / international
+  const groups = {};
+  for (const o of shuffle(pool)) (groups[dec(o) + (o.fr ? "fr" : "in")] ||= []).push(o);
+  const keys = shuffle(Object.keys(groups));
+  const order = [];
+  for (let k = 0; order.length < pool.length; k++) {
+    const g = groups[keys[k % keys.length]];
+    if (g.length) order.push(g.shift());
+    if (keys.every((x) => !groups[x].length)) break;
+  }
   for (const [lo, hi] of [[1.2, 3], [1.1, 6], [1.01, 1000]]) {
-    for (const a of shuffle(pool)) {
+    for (const a of order) {
       if (out.length >= n) break;
       if (used.has(a)) continue;
-      const cands = pool.filter((b) => b !== a && !used.has(b) && who(b) !== who(a) && b.value !== a.value &&
-        Math.max(a.value, b.value) / Math.min(a.value, b.value) >= lo && Math.max(a.value, b.value) / Math.min(a.value, b.value) <= hi);
-      if (!cands.length) continue;
-      const b = cands[Math.floor(Math.random() * cands.length)];
+      const b = findB(a, lo, hi);
+      if (!b) continue;
       used.add(a); used.add(b);
       out.push({ a, b });
     }
     if (out.length >= n) break;
   }
-  return out;
+  return shuffle(out);
 }
 
 function poolOf(cfg) {
   let pool;
   if (cfg.source === "titres")
-    pool = Object.entries(ANNEES).flatMap(([y, list]) => list.map((o) => ({ ...o, artistKey: o.sub, sub: `${o.sub} · ${y}` })));
+    pool = Object.entries(ANNEES).flatMap(([y, list]) => list.map((o) => ({ ...o, year: +y, artistKey: o.sub, sub: `${o.sub} · ${y}` })));
   else if (cfg.source === "artistes") pool = ARTISTES.map((o) => ({ ...o }));
   else return null;
   if (cfg.langue === "fr") pool = pool.filter((o) => o.fr);
@@ -50,7 +69,7 @@ export default {
     return pairs.map((p) => {
       const swap = Math.random() < 0.5; // la bonne réponse n'est pas toujours à gauche
       const [a, b] = swap ? [p.b, p.a] : [p.a, p.b];
-      const pick = (o) => ({ label: o.label, sub: o.sub || "", spotify: o.spotify || "", song: o.song || "", youtube: o.youtube || "", img: o.img || "", songName: o.songName || "" });
+      const pick = (o) => ({ label: o.label, sub: o.sub || "", spotify: o.spotify || "", song: o.song || "", song2: o.song2 || "", youtube: o.youtube || "", img: o.img || "" });
       return {
         pub: { a: pick(a), b: pick(b), metric: p.metric || cfg.metric || "", prompt: p.prompt || cfg.prompt || "Lequel est le plus haut ?" },
         secret: { values: { a: a.value, b: b.value } },
@@ -120,8 +139,9 @@ function card(letter, item, numEl, count) {
     h("div", { class: "cover-wrap" }, cover(item, "big"), h("div", { class: "letter" }, letter)),
     h("div", { class: "label" }, item.label),
     item.sub ? h("div", { class: "sub" }, item.sub) : null,
-    item.songName ? h("div", { class: "sub small" }, "♪ " + item.songName) : null,
+
     numEl || null,
     count != null ? h("div", { class: "count" }, count + (count > 1 ? " votes" : " vote")) : null,
-    player(item, "compact"));
+    player(item, "compact"),
+    item.song2 ? player({ spotify: item.song2 }, "compact") : null);
 }

@@ -351,3 +351,19 @@ img.mystery { image-rendering: auto; }
 .check-actions { display: flex; gap: .6em; justify-content: center; margin-bottom: .8em; }
 .bt-found { display: flex; justify-content: center; gap: .5em; }
 .tag.big { font-size: 1em; padding: .35em 1em; }
+
+/* ============================================================ QUI A DIT ÇA ? */
+.quote-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; max-width: 80vw; margin: 0 auto; }
+.quote-mark { font-size: 8em; line-height: .6; color: var(--gold); opacity: .5; font-family: Georgia, serif; }
+.quote { font-size: 2.8em; font-weight: 800; line-height: 1.25; margin: .2em 0 .5em; font-family: Georgia, "Times New Roman", serif; font-style: italic; }
+.quote-wrap.small { flex: 0; }
+.quote-wrap.small .quote { font-size: 1.6em; margin: .2em 0; opacity: .8; }
+.quote-answer { text-align: center; }
+.quote-answer h2 { font-size: 2.2em; color: var(--gold); margin: .2em 0; }
+.quote-answer p { margin: .2em 0; font-size: 1.2em; }
+.quote-list { width: min(900px, 84vw); margin: .8em auto 0; }
+.p-quote { font-family: Georgia, serif; font-style: italic; font-size: 1.2em; line-height: 1.4; margin: 0; }
+.bt-holder .bt-yt { display: none; aspect-ratio: 16 / 9; }
+.bt-holder[data-kind="yt"] .bt-yt { display: block; }
+.bt-holder[data-kind="yt"] .bt-sp { display: none; }
+.bt-holder[data-kind="yt"] { width: min(480px, 40vw); }

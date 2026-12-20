@@ -7,8 +7,23 @@ const L = ["A", "B", "C", "D", "E", "F"];
 export const DECENNIES = [1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020];
 export const decadeLabel = (d) => "années " + (d < 2000 ? String(d).slice(2) : d);
 
-// Chansons d'une année selon le mode (« fr » = uniquement les chansons françaises).
-const songsOf = (y, langue) => (ANNEES[y] || []).filter((o) => langue !== "fr" || o.fr);
+// Chansons d'une année. Une question compare toujours des chansons de la même « langue » :
+// uniquement françaises, ou uniquement internationales (en mode mix, on alterne selon les années).
+const frOf = (y) => (ANNEES[y] || []).filter((o) => o.fr);
+const inOf = (y) => (ANNEES[y] || []).filter((o) => !o.fr);
+const songsOf = (y, langue) => {
+  if (langue === "fr") return frOf(y);
+  const f = frOf(y), i = inOf(y);
+  return f.length >= i.length ? f : i; // pour compter : le plus grand des deux groupes
+};
+function groupFor(y, langue, k) {
+  if (langue === "fr") return frOf(y);
+  const f = frOf(y), i = inOf(y);
+  const okF = f.length >= 3, okI = i.length >= 3;
+  if (okF && okI) return k % 2 ? f : i;     // une année sur deux en français
+  if (okF || okI) return okF ? f : i;
+  return f.length >= i.length ? f : i;      // sinon le groupe le plus fourni (au moins 2)
+}
 const yearsOf = (d, langue) => Object.keys(ANNEES).map(Number).filter((y) => y >= d && y < d + 10 && songsOf(y, langue).length >= 2).sort((a, b) => a - b);
 
 export default {
@@ -41,10 +56,11 @@ export default {
     if (cfg.ordre === "hasard") years = shuffle(years);
     if (cfg.max) years = years.slice(0, cfg.max);
     const prompt = cfg.prompt || this.defaults.prompt;
-    return years.map((y) => {
+    const startFr = Math.random() < 0.5 ? 1 : 0;
+    return years.map((y, k) => {
       // 4 chansons de valeurs différentes (pas d'égalité possible)
       const opts = [];
-      for (const o of shuffle(songsOf(y, cfg.langue))) if (opts.length < (cfg.choix || 4) && !opts.some((p) => p.value === o.value)) opts.push(o);
+      for (const o of shuffle(groupFor(y, cfg.langue, k + startFr))) if (opts.length < (cfg.choix || 4) && !opts.some((p) => p.value === o.value)) opts.push(o);
       return {
         pub: {
           annee: y,

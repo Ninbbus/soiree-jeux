@@ -14,7 +14,8 @@ const songs = (fr, decs) => Object.entries(ANNEES).flatMap(([y, list]) =>
   decs.includes(Math.floor(y / 10) * 10) ? list.filter((o) => !!o.fr === fr).map((o) => ({ ...o, year: +y })) : []);
 const countDec = (fr, d) => songs(fr, [d]).length;
 function pool(cfg) {
-  if (cfg.theme === "films") return BT_FILMS.map((o) => ({ titre: o.titre, oeuvre: o.oeuvre, artiste: o.artiste, spotify: o.spotify, img: o.img, cat: o.cat, titreAffiche: o.titreAffiche }));
+  const CAT = { films: "Film", dessins: "Dessin animé", anime: "Anime" }[cfg.theme];
+  if (CAT) return BT_FILMS.filter((o) => o.cat === CAT).map((o) => ({ titre: o.titre, oeuvre: o.oeuvre, artiste: o.artiste, spotify: o.spotify || "", youtube: o.youtube || "", img: o.img || "", cat: o.cat, titreAffiche: o.titreAffiche, single: o.cat !== "Film" }));
   const decs = cfg.decennies && cfg.decennies.length ? cfg.decennies : DECS;
   return songs(cfg.theme === "fr", decs).map((o) => ({ titre: o.label.replace(/\s*[\(\[].*$/, "").replace(/\s+-\s+.*$/, ""), artiste: o.sub, spotify: o.spotify, img: o.img, year: o.year }));
 }
@@ -35,7 +36,7 @@ function lev(a, b) {
   return prev[n];
 }
 // la cible apparaît-elle (à peu près) quelque part dans la réponse ?
-function found(guess, target, person = false) {
+export function found(guess, target, person = false) {
   const g = clean(guess), t = clean(target);
   if (!g || !t) return false;
   if ((" " + g + " ").includes(" " + t + " ") || g.replace(/ /g, "").includes(t.replace(/ /g, ""))) return true;
@@ -53,6 +54,7 @@ function found(guess, target, person = false) {
 const artistsOf = (a) => [a, ...String(a).split(/\s*(?:&|,|feat\.?|ft\.?| et | and | x )\s*/i)].filter((s) => s && s.length >= 2);
 export function judge(guess, s) {
   const titres = [s.titre, s.oeuvre].filter(Boolean);
+  if (s.single) { const ok = titres.some((t) => found(guess, t)); return { titre: ok, artiste: ok }; } // l'œuvre suffit
   return {
     titre: titres.some((t) => found(guess, t)),
     artiste: artistsOf(s.artiste).some((a) => found(guess, a, true)),
@@ -60,11 +62,24 @@ export function judge(guess, s) {
 }
 const ptsFor = (r, rank) => Math.round(((r.titre ? BASE.titre : 0) + (r.artiste ? BASE.artiste : 0) + (r.titre && r.artiste ? BASE.bonus : 0)) * (RANK[rank] ?? 0.1));
 
-// ------------------------------------------------------------------ lecteur Spotify caché (iFrame API)
+// ------------------------------------------------------------------ lecteurs cachés : Spotify (iFrame API) et YouTube (IFrame API)
 let apiP = null, ctrl = null, ctrlP = null, holder = null, curUri = null, onState = null, playing = false, startedUri = null;
+let ytP = null, yt = null, ytReady = null, ytId = null, active = "sp";
 let lastPos = 0;
 const LIMIT = 30000;   // durée d'écoute pendant la question (ms)
 let limitOn = false;   // la coupure à 30 s ne s'applique que pendant l'écoute
+function ensureHolder() {
+  if (!holder) {
+    holder = h("div", { class: "bt-holder hidden" }, h("div", { class: "bt-sp" }, h("div", { id: "bt-embed" })), h("div", { class: "bt-yt" }, h("div", { id: "bt-yt" })));
+    document.body.append(holder);
+  }
+}
+function setActive(kind) {
+  active = kind;
+  ensureHolder();
+  holder.dataset.kind = kind;
+  try { if (kind === "yt" && ctrl) ctrl.pause(); if (kind === "sp" && yt) yt.pauseVideo(); } catch {}
+}
 function api() {
   if (!apiP) apiP = new Promise((res) => {
     window.onSpotifyIframeApiReady = (IFrameAPI) => res(IFrameAPI);
@@ -76,15 +91,13 @@ function api() {
   return apiP;
 }
 function controller(uri) {
-  if (!holder) {
-    holder = h("div", { class: "bt-holder hidden" }, h("div", { id: "bt-embed" }));
-    document.body.append(holder);
-  }
+  ensureHolder();
   if (!ctrlP) ctrlP = api().then((IFrameAPI) => new Promise((res) =>
     IFrameAPI.createController(document.getElementById("bt-embed"), { uri, width: "100%", height: 152 }, (c) => {
       ctrl = c;
       curUri = uri;
       c.addListener("playback_update", (e) => {
+        if (active !== "sp") return;
         playing = !e.data.isPaused;
         lastPos = e.data.position;
         if (limitOn && playing && e.data.position >= LIMIT) { c.pause(); playing = false; }
@@ -97,8 +110,58 @@ function controller(uri) {
     return c;
   });
 }
+function ytApi() {
+  if (!ytP) ytP = new Promise((res) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { prev && prev(); res(window.YT); };
+    const s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    document.body.append(s);
+  });
+  return ytP;
+}
+function ytController(id) {
+  ensureHolder();
+  if (!ytReady) ytReady = ytApi().then((YT) => new Promise((res) => {
+    yt = new YT.Player("bt-yt", { videoId: id, width: "100%", height: "100%", playerVars: { rel: 0, modestbranding: 1, playsinline: 1 }, events: { onReady: () => res(yt) } });
+    ytId = id;
+  }));
+  return ytReady.then((p) => {
+    if (ytId !== id) { p.cueVideoById(id); ytId = id; playing = false; }
+    return p;
+  });
+}
+// suivi de la lecture YouTube (position, pause, coupure à 30 s)
+setInterval(() => {
+  if (active !== "yt" || !yt || !yt.getPlayerState) return;
+  const st = yt.getPlayerState(), pos = (yt.getCurrentTime() || 0) * 1000, dur = (yt.getDuration() || 0) * 1000;
+  playing = st === 1;
+  lastPos = pos;
+  if (limitOn && playing && pos >= LIMIT) { yt.pauseVideo(); playing = false; }
+  onState && onState({ position: pos, duration: dur, isPaused: !playing });
+}, 250);
+// interface commune aux deux lecteurs
+function media(pub) {
+  if (pub.yt) {
+    setActive("yt");
+    return ytController(pub.yt).then((p) => ({
+      start: () => { p.seekTo(0, true); p.playVideo(); },
+      pause: () => p.pauseVideo(),
+      resume: () => p.playVideo(),
+      restart: () => { p.seekTo(0, true); p.playVideo(); },
+    }));
+  }
+  setActive("sp");
+  return controller(pub.uri).then((c) => ({
+    start: () => c.play(),
+    pause: () => c.pause(),
+    resume: () => c.resume(),
+    restart: () => { c.seek(0); c.resume(); },
+  }));
+}
 function showPlayer(visible) {
-  if (holder) holder.classList.toggle("hidden", !visible);
+  ensureHolder();
+  holder.classList.toggle("hidden", !visible);
 }
 const time = (ms) => { const s = Math.floor((ms || 0) / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 
@@ -124,28 +187,31 @@ export default {
     const max = cfg.max || 10;
     const checks = (fr) => DECS.map((d) => ({ key: String(d), label: decLabel(d), n: countDec(fr, d) })).filter((c) => c.n > 0);
     return [
-      { key: "films", label: "🎬 Films, anime & dessins animés", n: Math.min(max, BT_FILMS.length), opts: { theme: "films" } },
+      { key: "films", label: "🎬 Musiques de films", n: Math.min(max, BT_FILMS.filter((o) => o.cat === "Film").length), opts: { theme: "films" } },
+      { key: "dessins", label: "📺 Dessins animés (VF)", n: Math.min(max, BT_FILMS.filter((o) => o.cat === "Dessin animé").length), opts: { theme: "dessins" } },
+      { key: "anime", label: "🍥 Anime", n: Math.min(max, BT_FILMS.filter((o) => o.cat === "Anime").length), opts: { theme: "anime" } },
       { key: "fr", label: "🇫🇷 Français", n: max, checks: checks(true), opts: { theme: "fr" } },
       { key: "intl", label: "🌍 International", n: max, checks: checks(false), opts: { theme: "intl" } },
     ];
   },
   titleFor(cfg) {
-    const t = { films: "Blind test : films, anime & dessins animés", fr: "Blind test français", intl: "Blind test international" }[cfg.theme] || "Blind test";
+    const t = { films: "Blind test : musiques de films", dessins: "Blind test : dessins animés", anime: "Blind test : anime", fr: "Blind test français", intl: "Blind test international" }[cfg.theme] || "Blind test";
     const ds = [...(cfg.decennies || [])].sort((x, y) => x - y);
     const contiguous = ds.length > 2 && ds.every((x, i) => !i || x - ds[i - 1] === 10);
     const d = ds.length && ds.length < DECS.length ? " (" + (contiguous ? decLabel(ds[0]) + " à " + (ds[ds.length - 1] < 2000 ? String(ds[ds.length - 1]).slice(2) : ds[ds.length - 1]) : ds.map(decLabel).join(", ")) + ")" : "";
-    return t + (cfg.theme === "films" ? "" : d);
+    return t + (cfg.theme === "fr" || cfg.theme === "intl" ? d : "");
   },
 
   buildRounds(cfg) {
     const seenArtist = new Set(), list = [];
     for (const s of shuffle(pool(cfg))) {
       if (list.length >= (cfg.max || 10)) break;
-      if (seenArtist.has(s.artiste) && cfg.theme !== "films") continue; // un seul titre par artiste
-      seenArtist.add(s.artiste);
+      const key = s.cat ? s.oeuvre : s.artiste; // un seul titre par artiste (ou par œuvre)
+      if (seenArtist.has(key)) continue;
+      seenArtist.add(key);
       list.push(s);
     }
-    return list.map((s) => ({ pub: { uri: "spotify:" + s.spotify.replace("/", ":") }, secret: s }));
+    return list.map((s) => ({ pub: { uri: s.spotify ? "spotify:" + s.spotify.replace("/", ":") : "", yt: s.youtube || "", single: !!s.single }, secret: s }));
   },
 
   score(round, answers) {
@@ -169,7 +235,7 @@ export default {
       else { r.pts = 0; r.rank = null; }
     }
     const { titre, oeuvre, artiste, img, year, cat, titreAffiche } = s;
-    return { points, reveal: { titre: titreAffiche || titre, oeuvre: oeuvre || "", artiste, img, year: year || "", cat: cat || "", list: res, nOk: rank } };
+    return { points, reveal: { titre: titreAffiche || titre || oeuvre, oeuvre: oeuvre || "", artiste: artiste || "", img: img || "", year: year || "", cat: cat || "", single: !!s.single, list: res, nOk: rank } };
   },
 
   host: {
@@ -185,8 +251,8 @@ export default {
           btn,
           h("div", { class: "bt-progress" }, bar, tm),
           h("div", { class: "bt-actions" },
-            h("button", { class: "btn", onclick: () => controller(pub.uri).then((c) => { c.seek(0); c.resume(); }) }, "⏮ Reprendre au début"),
-            h("button", { class: "btn", onclick: () => showPlayer(holder && holder.classList.contains("hidden")) }, "Afficher / cacher le lecteur Spotify")),
+            h("button", { class: "btn", onclick: () => media(pub).then((m) => { startedUri = pub.uri || pub.yt; m.restart(); }) }, "⏮ Reprendre au début"),
+            h("button", { class: "btn", onclick: () => showPlayer(holder && holder.classList.contains("hidden")) }, "Afficher / cacher le lecteur")),
           msg));
       showPlayer(false);
       limitOn = true;
@@ -199,11 +265,12 @@ export default {
         tm.textContent = time(pos) + " / 0:30";
         if (over) msg.textContent = "Fin de l'extrait. « Reprendre au début » pour réécouter, Espace pour révéler.";
       };
-      controller(pub.uri).catch(() => (msg.textContent = "Le lecteur Spotify ne répond pas : vérifie la connexion internet du PC."));
-      btn.addEventListener("click", () => controller(pub.uri).then((c) => {
-        if (startedUri !== pub.uri) { startedUri = pub.uri; c.play(); } // 1er clic : depuis le début
-        else if (playing) c.pause();
-        else { lastPos >= LIMIT - 300 ? (c.seek(0), c.resume()) : c.resume(); } // extrait fini : on repart du début
+      const key = pub.uri || pub.yt;
+      media(pub).catch(() => (msg.textContent = "Le lecteur ne répond pas : vérifie la connexion internet du PC."));
+      btn.addEventListener("click", () => media(pub).then((m) => {
+        if (startedUri !== key) { startedUri = key; m.start(); } // 1er clic : depuis le début
+        else if (playing) m.pause();
+        else { lastPos >= LIMIT - 300 ? m.restart() : m.resume(); } // extrait fini : on repart du début
       }));
     },
     reveal(el, pub, rev, ctx) {
@@ -213,11 +280,12 @@ export default {
         const row = h("button", { class: "bt-row" + (r.pts ? " good" : "") },
           h("span", { class: "mname" }, ctx?.players?.[r.uid]?.name || "?"),
           h("span", { class: "mval" }, "« " + r.v + " »"),
-          h("span", { class: "bt-tags" }, h("span", { class: "tag" + (r.titre ? " ok" : "") }, "Titre"), h("span", { class: "tag" + (r.artiste ? " ok" : "") }, "Artiste")),
+          rev.single ? h("span", { class: "bt-tags" }, h("span", { class: "tag" + (r.titre ? " ok" : "") }, "Œuvre"))
+            : h("span", { class: "bt-tags" }, h("span", { class: "tag" + (r.titre ? " ok" : "") }, "Titre"), h("span", { class: "tag" + (r.artiste ? " ok" : "") }, "Artiste")),
           h("b", { class: "mpts" }, r.pts ? "+" + fmt(r.pts) : "✗"));
         // correction par l'animateur : clic = rien → titre → artiste → les deux → rien…
         row.addEventListener("click", () => {
-          const states = [[false, false], [true, false], [false, true], [true, true]];
+          const states = rev.single ? [[false, false], [true, true]] : [[false, false], [true, false], [false, true], [true, true]];
           const i = states.findIndex(([t, a]) => t === r.titre && a === r.artiste);
           const [t, a] = states[(i + 1) % 4];
           const rank = r.rank ?? rev.nOk++;
@@ -225,8 +293,9 @@ export default {
           ctx?.award && ctx.award(r.uid, next - r.pts, () => {
             r.titre = t; r.artiste = a; r.rank = rank; r.pts = next;
             row.className = "bt-row" + (next ? " good" : "");
-            row.querySelectorAll(".tag")[0].className = "tag" + (t ? " ok" : "");
-            row.querySelectorAll(".tag")[1].className = "tag" + (a ? " ok" : "");
+            const tags = row.querySelectorAll(".tag");
+            tags[0].className = "tag" + (t ? " ok" : "");
+            if (tags[1]) tags[1].className = "tag" + (a ? " ok" : "");
             row.lastChild.textContent = next ? "+" + fmt(next) : "✗";
           });
         });
@@ -234,18 +303,19 @@ export default {
       });
       el.append(h("div", { class: "bt-reveal" },
         h("div", { class: "bt-card" },
-          cover({ img: rev.img }, "bt-cover"),
+          rev.img ? cover({ img: rev.img }, "bt-cover") : "",
           h("div", {},
-            rev.oeuvre ? h("p", { class: "kicker" }, rev.cat + " · " + rev.oeuvre) : rev.year ? h("p", { class: "kicker" }, String(rev.year)) : "",
-            h("h2", { class: "bt-title" }, rev.titre),
-            h("p", { class: "bt-artist" }, rev.artiste))),
+            rev.single ? h("p", { class: "kicker" }, rev.cat) : rev.oeuvre ? h("p", { class: "kicker" }, rev.cat + " · " + rev.oeuvre) : rev.year ? h("p", { class: "kicker" }, String(rev.year)) : "",
+            h("h2", { class: "bt-title" }, rev.single ? rev.oeuvre : rev.titre),
+            rev.single && rev.titre && rev.titre !== rev.oeuvre ? h("p", { class: "bt-artist" }, "♪ " + rev.titre) : "",
+            rev.artiste ? h("p", { class: "bt-artist" }, rev.artiste) : "")),
         h("div", { class: "mlist" }, rows.length ? rows : h("p", { class: "muted" }, "Personne n'a répondu.")),
-        rows.length ? h("p", { class: "muted small" }, "Une réponse mal reconnue ? Clique sur le joueur pour changer (titre / artiste / les deux).") : ""));
+        rows.length ? h("p", { class: "muted small" }, rev.single ? "Une réponse mal reconnue ? Clique sur le joueur pour la valider ou l'annuler." : "Une réponse mal reconnue ? Clique sur le joueur pour changer (titre / artiste / les deux).") : ""));
     },
     // appelé à chaque changement d'écran : on coupe la musique en quittant le blind test
     onStage(state) {
       const here = state.game && state.game.type === "blindtest" && (state.phase === "question" || state.phase === "reveal");
-      if (!here && ctrl) { try { ctrl.pause(); } catch {} showPlayer(false); }
+      if (!here) { try { ctrl && ctrl.pause(); yt && yt.pauseVideo && yt.pauseVideo(); } catch {} if (holder) showPlayer(false); }
     },
   },
 
@@ -256,14 +326,16 @@ export default {
       const pending = tries.length > (fb.n || 0);
       el.append(
         h("div", { class: "bt-disc small" }, "🎧"),
-        h("div", { class: "bt-found" },
-          h("span", { class: "tag big" + (fb.titre ? " ok" : "") }, (fb.titre ? "✓ " : "") + "Titre"),
-          h("span", { class: "tag big" + (fb.artiste ? " ok" : "") }, (fb.artiste ? "✓ " : "") + "Artiste")));
+        pub.single
+          ? h("div", { class: "bt-found" }, h("span", { class: "tag big" + (fb.titre ? " ok" : "") }, (fb.titre ? "✓ " : "") + "Œuvre"))
+          : h("div", { class: "bt-found" },
+              h("span", { class: "tag big" + (fb.titre ? " ok" : "") }, (fb.titre ? "✓ " : "") + "Titre"),
+              h("span", { class: "tag big" + (fb.artiste ? " ok" : "") }, (fb.artiste ? "✓ " : "") + "Artiste")));
       if (fb.titre && fb.artiste) {
         el.append(h("div", { class: "verdict ok" }, h("div", { class: "icon" }, "✓"), h("p", { class: "big" }, "Tout trouvé !")));
         return;
       }
-      const input = h("input", { class: "num-input text-input", type: "text", placeholder: fb.titre ? "Et l'artiste ?" : fb.artiste ? "Et le titre ?" : "Artiste et/ou titre", autocomplete: "off", autocapitalize: "sentences", maxlength: 80 });
+      const input = h("input", { class: "num-input text-input", type: "text", placeholder: pub.single ? "Nom du dessin animé / de l'anime" : fb.titre ? "Et l'artiste ?" : fb.artiste ? "Et le titre ?" : "Artiste et/ou titre", autocomplete: "off", autocapitalize: "sentences", maxlength: 80 });
       const send = (e) => { e.preventDefault(); if (input.value.trim()) submitTry(input.value.trim()); };
       const last = tries[tries.length - 1];
       el.append(

@@ -11,7 +11,8 @@ import { CHIFFRES } from "./data/chiffres.js";
 import { LIEUX } from "./data/lieux.js";
 import { IMAGES } from "./data/images.js";
 import { BT_FILMS } from "./data/blindtest.js";
-export { ANNEES, ARTISTES, CHIFFRES, LIEUX, IMAGES, BT_FILMS };
+import { CITATIONS } from "./data/citations.js";
+export { ANNEES, ARTISTES, CHIFFRES, LIEUX, IMAGES, BT_FILMS, CITATIONS };
 
 // Titre affiché sur le podium final (mets "Joyeux Noël !" pour le test du 24).
 export const TITRE_FINAL = "Bonne année !";
@@ -45,6 +46,12 @@ export const PLAYLIST = [
     type: "blindtest",
     title: "Blind test",
     choisir: "Choisis un thème",
+    duration: 0,
+    max: 10,
+  },
+  {
+    type: "citations",
+    title: "Qui a dit ça ?",
     duration: 0,
     max: 10,
   },
