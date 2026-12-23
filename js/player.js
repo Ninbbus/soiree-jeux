@@ -120,6 +120,7 @@ function render() {
       break;
     case "question":
       if (state.duration) box.append(h("div", { class: "timer" }, h("div", { id: "timer-fill", class: "timer-fill" })));
+      else if (state.chronoEnd) box.append(h("div", { class: "chrono-row" }, h("span", { id: "timer-sec", class: "timer-sec small" }, ""), h("div", { class: "timer" }, h("div", { id: "timer-fill", class: "timer-fill" }))));
       if (game.lives) game.player.question(box, state.q, submitTry, { tries: myTries(), fb: (state.fb || {})[uid], lives: game.lives });
       else if (myAnswer) box.append(h("div", { class: "sent" }, h("div", { class: "icon" }, "✓"), h("p", {}, "Réponse envoyée"), h("p", { class: "muted" }, game.player.answerLabel ? game.player.answerLabel(state.q, myAnswer) : "")));
       else if (timeUp()) box.append(h("div", { class: "sent" }, h("div", { class: "icon" }, "⏱"), h("p", {}, "Trop tard !")));
@@ -155,6 +156,13 @@ function render() {
 const timeUp = () => state.phase === "question" && state.duration > 0 && typeof state.startedAt === "number" && store.now() > state.startedAt + state.duration * 1000;
 
 setInterval(() => {
+  if (state.phase === "question" && !state.duration && state.chronoEnd) { // chrono de l'animateur (affichage seulement)
+    const left = state.chronoLeft != null ? state.chronoLeft : state.chronoEnd - store.now(), total = (state.chronoTotal || 45) * 1000;
+    const bar = $("#timer-fill"), sec = $("#timer-sec");
+    if (bar) bar.style.width = Math.max(0, Math.min(100, (left / total) * 100)) + "%";
+    if (sec) sec.textContent = Math.max(0, Math.ceil(left / 1000)) + " s" + (state.chronoLeft != null ? " ⏸" : "");
+    return;
+  }
   if (state.phase !== "question" || !state.duration || typeof state.startedAt !== "number") return;
   const left = state.startedAt + state.duration * 1000 - store.now();
   const bar = $("#timer-fill");

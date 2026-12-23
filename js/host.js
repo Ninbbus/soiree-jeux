@@ -97,8 +97,19 @@ const gameOf = (gi) => GAMES[PLAYLIST[gi].type];
 
 // ------------------------------------------------------------------ Enchaînement des phases
 // Menu : l'animateur choisit le jeu. played = jeux déjà joués, play = compteur de manches.
-const goMenu = () => setState({ phase: "menu", played: state.played || [], play: state.play || 0, langue: state.langue || "mix" });
+const goMenu = () => setState({ phase: "menu", played: state.played || [], play: state.play || 0, langue: state.langue || "mix", chrono: chrono() });
 const langue = () => state.langue || "mix";
+// chrono par question (secondes, 0 = sans chrono) : à la fin, la solution s'affiche
+const chrono = () => state.chrono ?? 45;
+async function setChrono(v) {
+  if (state.phase === "menu" && v !== chrono()) await setState({ ...state, chrono: v });
+}
+const chronoLeft = () => state.chronoLeft != null ? state.chronoLeft : state.chronoEnd ? state.chronoEnd - store.now() : null;
+async function toggleChrono() {
+  if (state.phase !== "question" || !state.chronoEnd) return;
+  if (state.chronoLeft != null) await setState({ ...state, chronoEnd: store.now() + state.chronoLeft, chronoLeft: null });
+  else await setState({ ...state, chronoLeft: Math.max(0, state.chronoEnd - store.now()) });
+}
 const withLang = (cfg) => ({ ...cfg, langue: langue() });
 async function setLangue(l) {
   if (state.phase === "menu" && l !== langue()) await setState({ ...state, langue: l });
@@ -114,7 +125,7 @@ async function goIntro(gi, opt) {
   const played = [...new Set([...(state.played || []), key])];
   const play = (state.play || 0) + 1;
   await setState({
-    phase: "intro", gi, ri: -1, played, play, opts: opt ? opt.opts : null, langue: langue(),
+    phase: "intro", gi, ri: -1, played, play, opts: opt ? opt.opts : null, langue: langue(), chrono: chrono(),
     game: { type: cfg.type, title: game.titleFor ? game.titleFor(cfg) : cfg.title || game.defaults.title, rules: cfg.rules || game.defaults.rules, n: rounds.length, index: play },
     before: { ...scores },
   });
@@ -180,6 +191,7 @@ async function goQuestion(ri) {
     duration: cfg.duration ?? game.defaults.duration ?? 0,
     startedAt: store.TS,
     step: 0, stepAt: [store.TS], fb: null, // étapes successives (jeux à dévoilement progressif), essais vérifiés
+    chronoEnd: chrono() ? store.now() + chrono() * 1000 : null, chronoLeft: null, chronoTotal: chrono(),
     reveal: null, last: null, answers: null,
   });
 }
@@ -194,7 +206,7 @@ async function goReveal() {
 }
 
 const goScores = () => setState({ ...state, phase: "scores", q: null, reveal: null });
-const goEnd = () => setState({ phase: "end", game: null, played: state.played || [], play: state.play || 0, langue: langue() });
+const goEnd = () => setState({ phase: "end", game: null, played: state.played || [], play: state.play || 0, langue: langue(), chrono: chrono() });
 
 async function next() {
   if (busy) return;
@@ -241,6 +253,22 @@ setInterval(() => {
   if (state.phase !== "question" || typeof state.startedAt !== "number") return;
   const n = Object.keys(players).length;
   if (n > 0 && (livesGame() ? nDone : nAnswers) >= n) return next();
+  if (state.chronoEnd && !state.duration) {
+    const total = (state.chronoTotal || 45) * 1000, left = chronoLeft();
+    const bar = $("#timer-fill");
+    if (bar) bar.style.width = Math.max(0, (left / total) * 100) + "%";
+    const sec = $("#timer-sec");
+    if (sec) { sec.textContent = Math.max(0, Math.ceil(left / 1000)); sec.classList.toggle("paused", state.chronoLeft != null); sec.classList.toggle("hurry", left < 10000); }
+    if (busy || state.chronoLeft != null) return;
+    if (left <= 0) { busy = true; goReveal().finally(() => (busy = false)); return; } // temps écoulé : on révèle
+    // jeux à étapes (image mystère) : l'image se dévoile au fil du chrono
+    const g = gameOf(state.gi), st = state.step || 0;
+    if (g.steps && st < g.steps - 1 && Math.floor((total - left) / (total / g.steps)) > st) {
+      busy = true;
+      setState({ ...state, step: st + 1, stepAt: [...(state.stepAt || []), store.TS] }).finally(() => (busy = false));
+    }
+    return;
+  }
   if (!state.duration) return; // sans chrono : on attend toutes les réponses ou la touche Espace
   const left = state.startedAt + state.duration * 1000 - store.now();
   const bar = $("#timer-fill");
@@ -265,7 +293,8 @@ function render() {
   $("#nplayers").textContent = Object.keys(players).length + " joueur" + (Object.keys(players).length > 1 ? "s" : "");
   renderControls();
 
-  const key = [state.phase, state.gi, state.ri, state.phase === "menu" ? state.langue : "", state.phase === "question" ? state.step || 0 : ""].join("|");
+  qrCorner();
+  const key = [state.phase, state.gi, state.ri, state.phase === "menu" ? state.langue + "/" + chrono() : "", state.phase === "question" ? state.step || 0 : ""].join("|");
   if (key !== renderedKey) {
     renderedKey = key;
     Object.values(GAMES).forEach((gm) => gm.host.onStage && gm.host.onStage(state)); // ex. couper la musique
@@ -280,6 +309,30 @@ function render() {
   if (wn) fillWinners(wn);
   const ac = $("#answer-count");
   if (ac) ac.textContent = livesGame() ? `${nDone} / ${Object.keys(players).length} ont terminé` : `${nAnswers} / ${Object.keys(players).length} réponses`;
+}
+
+// QR code toujours visible (hors écran d'accueil où il est en grand) pour rejoindre en cours de partie
+let qrEl = null, qrFor = "";
+function qrSvg(cell) {
+  const qr = qrcode(0, "M");
+  qr.addData(joinUrl());
+  qr.make();
+  return qr.createSvgTag({ cellSize: cell, margin: 2, scalable: true });
+}
+function qrCorner() {
+  if (!code) return;
+  if (!qrEl) { qrEl = h("div", { class: "qr-corner" }); document.body.append(qrEl); }
+  if (qrFor !== code) {
+    qrFor = code;
+    try {
+      const img = h("div", { class: "qr-img" });
+      img.innerHTML = qrSvg(4);
+      qrEl.replaceChildren(img, h("div", { class: "qr-cap" }, "Rejoindre · ", h("b", {}, code)));
+    } catch { qrEl.textContent = code; }
+  }
+  const show = state.phase && state.phase !== "lobby";
+  qrEl.classList.toggle("hidden", !show);
+  document.body.classList.toggle("with-qr", !!show);
 }
 
 function lobby() {
@@ -322,7 +375,9 @@ function menu() {
           h("h1", { class: "title" }, "Choisis le prochain jeu"),
           h("div", { class: "lang-switch" },
             h("button", { class: "lang" + (langue() === "mix" ? " on" : ""), onclick: () => setLangue("mix") }, "🌍 Mix français + international"),
-            h("button", { class: "lang" + (langue() === "fr" ? " on" : ""), onclick: () => setLangue("fr") }, "🇫🇷 100 % français"))),
+            h("button", { class: "lang" + (langue() === "fr" ? " on" : ""), onclick: () => setLangue("fr") }, "🇫🇷 100 % français")),
+          h("div", { class: "lang-switch" },
+            [[45, "⏱ Chrono 45 s"], [60, "⏱ 60 s"], [0, "Sans chrono"]].map(([v, t]) => h("button", { class: "lang" + (chrono() === v ? " on" : ""), onclick: () => setChrono(v) }, t)))),
         h("p", { class: "muted" }, state.play ? `${state.play} manche${state.play > 1 ? "s" : ""} jouée${state.play > 1 ? "s" : ""}` : "Clique sur un jeu pour le lancer."),
         h("div", { class: "games" }, PLAYLIST.map((cfg, gi) => {
           const g = GAMES[cfg.type];
@@ -396,8 +451,8 @@ function question() {
     h("div", { class: "qhead" },
       h("span", { class: "kicker" }, `${g.title} · question ${state.ri + 1} / ${g.n}`),
       h("span", { id: "answer-count", class: "kicker" }, ""),
-      state.duration ? h("span", { id: "timer-sec", class: "timer-sec" }, state.duration) : h("span")),
-    state.duration ? h("div", { class: "timer" }, h("div", { id: "timer-fill", class: "timer-fill" })) : h("div", { class: "timer-space" }),
+      state.duration || state.chronoEnd ? h("span", { id: "timer-sec", class: "timer-sec" }, state.duration || state.chronoTotal || "") : h("span")),
+    state.duration || state.chronoEnd ? h("div", { class: "timer" }, h("div", { id: "timer-fill", class: "timer-fill" })) : h("div", { class: "timer-space" }),
     box);
   GAMES[g.type].host.question(box, state.q, hostCtx());
 }
@@ -475,12 +530,13 @@ function renderControls() {
     h("button", { class: "btn primary", disabled: p === "end" || (p === "menu" && nextUnplayed() < 0), onclick: next }, label + "  ⏎"),
     ["menu", "scores"].includes(p) ? h("button", { class: "btn", onclick: () => confirm("Terminer la soirée et afficher le podium final ?") && goEnd() }, "Podium final") : null,
     p === "end" ? h("button", { class: "btn", onclick: goMenu }, "Revenir au menu") : null,
+    p === "question" && state.chronoEnd ? h("button", { class: "btn", onclick: toggleChrono }, state.chronoLeft != null ? "▶ Reprendre le chrono (T)" : "⏸ Pause chrono (T)") : null,
     ["intro", "question", "reveal"].includes(p) ? h("button", { class: "btn", onclick: skipGame }, "Passer ce jeu") : null,
     p !== "lobby" ? h("button", { class: "btn", onclick: restart }, "Recommencer") : null,
     h("button", { class: "btn", onclick: () => confirm("Créer une nouvelle salle ? Les joueurs devront rescanner le QR.") && createRoom() }, "Nouvelle salle"),
     store.mode === "local" ? h("a", { class: "btn", href: joinUrl(), target: "_blank", rel: "noopener" }, "+ Joueur test") : null,
     ["lobby", "menu"].includes(p) ? h("a", { class: "btn", href: "verif-videos.html", target: "_blank", rel: "noopener" }, "🔍 Vérifier les vidéos") : null,
-    h("span", { class: "muted small keys" }, "Espace : suivant · F : plein écran · H : masquer"),
+    h("span", { class: "muted small keys" }, "Espace : suivant · T : pause chrono · F : plein écran · H : masquer"),
   ].filter(Boolean));
 }
 
@@ -489,6 +545,7 @@ addEventListener("keydown", (e) => {
   if (e.code === "Space" || e.code === "ArrowRight" || e.code === "Enter") { e.preventDefault(); next(); }
   if (e.code === "KeyF") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   if (e.code === "KeyH") document.body.classList.toggle("hide-controls");
+  if (e.code === "KeyT") toggleChrono();
 });
 
 await resumeOrCreate();
