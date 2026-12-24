@@ -25,7 +25,16 @@ async function firebaseStore() {
     set: (p, v) => d.set(d.ref(db, p), v),
     update: (p, v) => d.update(d.ref(db, p), v),
     remove: (p) => d.remove(d.ref(db, p)),
-    get: async (p) => (await d.get(d.ref(db, p))).val(),
+    // lecture unique via un écouteur (plus fiable que get() sur mobile quand la connexion démarre)
+    get: (p) => new Promise((res, rej) => {
+      let off = null, done = false;
+      const t = setTimeout(() => { if (!done) { done = true; off && off(); rej(new Error("timeout")); } }, 12000);
+      off = d.onValue(d.ref(db, p), (s) => {
+        if (done) return;
+        done = true; clearTimeout(t); res(s.val());
+        setTimeout(() => off && off(), 0);
+      }, (e) => { if (!done) { done = true; clearTimeout(t); rej(e); } }, { onlyOnce: true });
+    }),
     on: (p, cb) => d.onValue(d.ref(db, p), (s) => cb(s.val())),
     now: () => Date.now() + offset,
   };

@@ -2,7 +2,7 @@
 import { openStore } from "./store.js";
 import { GAMES } from "./games/index.js";
 import { PLAYLIST, TITRE_FINAL } from "./content.js";
-import { $, h, fmt, newRoomCode, ranking } from "./util.js";
+import { $, h, fmt, newRoomCode, ranking, secs } from "./util.js";
 
 const store = await openStore();
 const stage = $("#stage");
@@ -199,8 +199,15 @@ async function goQuestion(ri) {
 async function goReveal() {
   let answers = (await store.get(R("answers/" + state.roundKey))) || {};
   if (gameOf(state.gi).lives) answers = Object.fromEntries(Object.keys(players).map((u) => [u, triesOf(u)]).filter(([, t]) => t.length));
-  const { points, reveal } = gameOf(state.gi).score(rounds[state.ri], answers, { startedAt: state.startedAt, duration: state.duration, stepAt: state.stepAt });
-  const upd = { state: { ...state, phase: "reveal", reveal, last: points, answers: Object.fromEntries(Object.entries(answers).map(([u, a]) => [u, Array.isArray(a) ? a[a.length - 1].v : a.v])) } };
+  const { points, reveal, times: gt } = gameOf(state.gi).score(rounds[state.ri], answers, { startedAt: state.startedAt, duration: state.duration, stepAt: state.stepAt });
+  // délai de réponse de chacun (ms depuis le début de la question)
+  const times = {};
+  for (const [u, a] of Object.entries(answers)) {
+    const at = gt && gt[u] != null ? gt[u] : Array.isArray(a) ? (a[a.length - 1] || {}).at : a && a.at;
+    const t = secs(at, state.startedAt);
+    if (t) times[u] = t;
+  }
+  const upd = { state: { ...state, phase: "reveal", reveal, last: points, times, answers: Object.fromEntries(Object.entries(answers).map(([u, a]) => [u, Array.isArray(a) ? a[a.length - 1].v : a.v])) } };
   for (const [uid, pts] of Object.entries(points)) upd["scores/" + uid] = (scores[uid] || 0) + pts;
   await store.update(R(), upd);
 }
@@ -460,7 +467,7 @@ function question() {
 function fillWinners(el) {
   const winners = Object.entries(state.last || {}).sort((a, b) => b[1] - a[1]);
   el.replaceChildren(...(winners.length
-    ? winners.map(([uid, pts]) => h("span", { class: "chip ok" }, (players[uid]?.name || "?") + "  +" + fmt(pts)))
+    ? winners.map(([uid, pts]) => h("span", { class: "chip ok" }, (players[uid]?.name || "?") + "  +" + fmt(pts), (state.times || {})[uid] ? h("small", { class: "chip-t" }, " · " + state.times[uid]) : ""))
     : [h("span", { class: "muted" }, "Personne n'a trouvé !")]));
 }
 

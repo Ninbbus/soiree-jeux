@@ -24,28 +24,44 @@ const R = (p = "") => `rooms/${code}${p ? "/" + p : ""}`;
 function joinView(msg) {
   joined = false;
   unsubs.forEach((u) => u && u());
-  const name = h("input", { id: "name", maxlength: 16, placeholder: "Ton prénom ou pseudo", value: localStorage.getItem("sj-name") || "", autocomplete: "off" });
+  let saved = "";
+  try { saved = localStorage.getItem("sj-name") || ""; } catch {}
+  const name = h("input", { id: "name", maxlength: 16, placeholder: "Ton prénom ou pseudo", value: saved, autocomplete: "off" });
   const room = h("input", { id: "room", maxlength: 4, placeholder: "Code de la salle", value: code, style: "text-transform:uppercase", autocomplete: "off" });
   const err = h("p", { class: "err" }, msg || "");
+  const btn = h("button", { class: "btn primary big", type: "submit" }, "C'est parti !");
+  const limit = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 12000))]);
+  let busyJoin = false;
   const go = async (e) => {
     e.preventDefault();
+    if (busyJoin) return;
     const n = name.value.trim().replace(/\s+/g, " ");
     code = room.value.trim().toUpperCase();
     if (!n) return (err.textContent = "Entre un prénom ou un pseudo.");
     if (!/^[A-Z]{4}$/.test(code)) return (err.textContent = "Le code de la salle fait 4 lettres.");
-    const meta = await store.get(R("meta"));
-    if (!meta) return (err.textContent = "Salle introuvable. Vérifie le code affiché à l'écran.");
-    const taken = Object.entries((await store.get(R("players"))) || {}).some(([u, p]) => u !== uid && p.name.toLowerCase() === n.toLowerCase());
-    if (taken) return (err.textContent = "Ce pseudo est déjà pris, choisis-en un autre.");
-    await store.set(R("players/" + uid), { name: n, joined: store.TS });
-    localStorage.setItem("sj-name", n);
-    enter();
+    busyJoin = true; btn.disabled = true; btn.textContent = "Connexion…"; err.textContent = "";
+    try {
+      const meta = await limit(store.get(R("meta")));
+      if (!meta) { err.textContent = "Salle introuvable. Vérifie le code affiché à l'écran."; return; }
+      const taken = Object.entries((await limit(store.get(R("players")))) || {})
+        .some(([u, p]) => u !== uid && String(p?.name || "").toLowerCase() === n.toLowerCase());
+      if (taken) { err.textContent = "Ce pseudo est déjà pris dans la partie : choisis-en un autre (ex. ajoute une initiale)."; return; }
+      await limit(store.set(R("players/" + uid), { name: n, joined: store.TS }));
+      try { localStorage.setItem("sj-name", n); } catch {}
+      enter();
+    } catch (ex) {
+      err.textContent = ex && ex.message === "timeout"
+        ? "La connexion ne répond pas. Vérifie le wifi / la 4G et réessaie."
+        : "Impossible de rejoindre (" + (ex?.code || ex?.message || "erreur") + "). Recharge la page et réessaie.";
+    } finally {
+      busyJoin = false; btn.disabled = false; btn.textContent = "C'est parti !";
+    }
   };
   app.replaceChildren(h("form", { class: "join", onsubmit: go },
     h("h1", { class: "title" }, "Soirée jeux"),
     name,
     code && params.get("r") ? null : room,
-    h("button", { class: "btn primary big", type: "submit" }, "C'est parti !"),
+    btn,
     err));
   if (code && params.get("r")) room.value = code;
   name.focus();
@@ -96,7 +112,16 @@ async function submit(v) {
 }
 
 // ------------------------------------------------------------------ Affichage
+// un bug d'affichage ne doit jamais bloquer le joueur : on affiche un message et on réessaie
 function render() {
+  try { renderInner(); }
+  catch (e) {
+    console.error(e);
+    renderedKey = "";
+    app.replaceChildren(h("div", { class: "sent" }, h("div", { class: "icon" }, "⏳"), h("p", {}, "Tu es dans la partie !"), h("p", { class: "muted" }, "Regarde l'écran, la prochaine question va s'afficher ici.")));
+  }
+}
+function renderInner() {
   if (!joined) return;
   const me = players[uid];
   const key = [state.phase, state.gi, state.ri, state.step || 0, myAnswer, timeUp(), Object.keys(players).length, myTries().length, JSON.stringify((state.fb || {})[uid] || null)].join("|");
@@ -132,7 +157,8 @@ function render() {
       box.append(
         h("div", { class: "verdict " + (pts ? "ok" : "ko") },
           h("div", { class: "icon" }, pts ? "✓" : "✗"),
-          h("p", { class: "big" }, pts ? "+" + fmt(pts) : answered ? "Raté !" : "Pas de réponse")),
+          h("p", { class: "big" }, pts ? "+" + fmt(pts) : answered ? "Raté !" : "Pas de réponse"),
+          (state.times || {})[uid] ? h("p", { class: "muted" }, "Répondu en " + state.times[uid]) : ""),
         game.player.revealText ? h("p", { class: "muted" }, game.player.revealText(state.q, state.reveal)) : null);
       break;
     }
@@ -176,5 +202,7 @@ async function keepAwake() {
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && joined && keepAwake());
 
 // Retour automatique dans la partie après un rechargement de page
-if (code && (await store.get(R("players/" + uid)))) enter();
+let already = null;
+try { already = code ? await store.get(R("players/" + uid)) : null; } catch {}
+if (already) enter();
 else joinView();

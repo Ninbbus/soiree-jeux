@@ -381,3 +381,6 @@ body.host.with-qr .stage { padding-right: calc(3vw + 140px); }
 .chrono-row { display: flex; align-items: center; gap: .6em; }
 .chrono-row .timer { flex: 1; margin: .4em 0; }
 .timer-sec.small { font-size: 1.1em; min-width: 3.5ch; }
+/* délai de réponse au reveal */
+.mtime { font-variant-numeric: tabular-nums; color: var(--gold); font-weight: 700; min-width: 4.5ch; text-align: right; }
+.chip-t { opacity: .8; font-weight: 600; }

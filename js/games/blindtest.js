@@ -1,7 +1,7 @@
 // Mini-jeu « Blind test » : la musique se joue sur le projecteur sans rien dévoiler,
 // chacun tape l'artiste et/ou le titre dans un seul champ. Pas de chrono, mais les points
 // baissent fortement selon l'ordre des bonnes réponses.
-import { h, fmt, shuffle, cover } from "../util.js";
+import { h, fmt, shuffle, cover, secs } from "../util.js";
 import { ANNEES, BT_FILMS } from "../content.js";
 
 const DECS = [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020];
@@ -79,7 +79,17 @@ export function judge(guess, s) {
     artiste: artistsOf(s.artiste).some((a) => found(guess, a, true)),
   };
 }
-const ptsFor = (r, rank) => Math.round(((r.titre ? BASE.titre : 0) + (r.artiste ? BASE.artiste : 0) + (r.titre && r.artiste ? BASE.bonus : 0)) * (RANK[rank] ?? 0.1));
+// Points : titre ET artiste rapporte toujours plus qu'un seul des deux, même trouvé plus vite.
+//   les deux  : 600 + 400 × rang parmi ceux qui ont tout trouvé  (1000, 880, 800… jamais moins de 640)
+//   un seul   : 100 + 300 × rang parmi ceux qui n'en ont qu'un   (400, 310, 250… jamais plus de 400)
+//   thèmes « œuvre seule » (dessins animés, anime) : 1000, 700, 500…
+const tierOf = (r) => (r.titre && r.artiste ? 2 : r.titre || r.artiste ? 1 : 0);
+const ptsFor = (r, rank, single) => {
+  const k = RANK[rank] ?? 0.1, t = tierOf(r);
+  if (!t) return 0;
+  if (single) return Math.round(1000 * k);
+  return Math.round(t === 2 ? 600 + 400 * k : 100 + 300 * k);
+};
 
 // ------------------------------------------------------------------ lecteurs cachés : Spotify (iFrame API) et YouTube (IFrame API)
 let apiP = null, ctrl = null, ctrlP = null, holder = null, curUri = null, onState = null, playing = false, startedUri = null;
@@ -247,28 +257,30 @@ export default {
     return list.map(toRound);
   },
 
-  score(round, answers) {
+  score(round, answers, ctx) {
     const s = round.secret;
     // chaque joueur : ses essais ; titre et artiste se cumulent, le classement se fait sur la 1re bonne info
     const res = Object.entries(answers || {}).map(([uid, raw]) => {
       const tries = Array.isArray(raw) ? raw : raw && raw.v !== undefined ? [raw] : Object.values(raw || {});
-      let titre = false, artiste = false, at = Infinity;
+      let titre = false, artiste = false, at = Infinity; // at = moment où le joueur a atteint son meilleur résultat
       for (const t of tries) {
         const r = judge(t.v, s);
-        if ((r.titre && !titre) || (r.artiste && !artiste)) at = Math.min(at, t.at || 0);
+        if ((r.titre && !titre) || (r.artiste && !artiste)) at = t.at || 0;
         titre ||= r.titre; artiste ||= r.artiste;
       }
       const shown = tries.filter((t) => { const r = judge(t.v, s); return r.titre || r.artiste; });
       return { uid, v: (shown.length ? shown : tries.slice(-1)).map((t) => String(t.v).slice(0, 40)).join(" · "), at: at === Infinity ? Number.MAX_SAFE_INTEGER : at, titre, artiste, n: tries.length };
-    }).sort((x, y) => x.at - y.at);
-    const points = {};
+    }).sort((x, y) => tierOf(y) - tierOf(x) || x.at - y.at); // d'abord ceux qui ont tout, puis par rapidité
+    const points = {}, times = {}, nTier = [0, 0, 0];
     let rank = 0;
     for (const r of res) {
-      if (r.titre || r.artiste) { r.rank = rank++; r.pts = ptsFor(r, r.rank); points[r.uid] = r.pts; }
+      const t = tierOf(r);
+      if (t) { r.rank = nTier[t]++; rank++; r.pts = ptsFor(r, r.rank, s.single); points[r.uid] = r.pts; times[r.uid] = r.at; }
       else { r.pts = 0; r.rank = null; }
+      r.t = t ? secs(r.at, ctx?.startedAt) : "";
     }
     const { titre, oeuvre, artiste, img, year, cat, titreAffiche } = s;
-    return { points, reveal: { titre: titreAffiche || titre || oeuvre, oeuvre: oeuvre || "", artiste: artiste || "", img: img || "", year: year || "", cat: cat || "", single: !!s.single, list: res, nOk: rank } };
+    return { points, times, reveal: { titre: titreAffiche || titre || oeuvre, oeuvre: oeuvre || "", artiste: artiste || "", img: img || "", year: year || "", cat: cat || "", single: !!s.single, list: res, nOk: rank, nTier } };
   },
 
   host: {
@@ -321,14 +333,17 @@ export default {
           h("span", { class: "mval" }, "« " + r.v + " »"),
           rev.single ? h("span", { class: "bt-tags" }, h("span", { class: "tag" + (r.titre ? " ok" : "") }, "Œuvre"))
             : h("span", { class: "bt-tags" }, h("span", { class: "tag" + (r.titre ? " ok" : "") }, "Titre"), h("span", { class: "tag" + (r.artiste ? " ok" : "") }, "Artiste")),
+          h("span", { class: "mtime" }, r.t || ""),
           h("b", { class: "mpts" }, r.pts ? "+" + fmt(r.pts) : "✗"));
         // correction par l'animateur : clic = rien → titre → artiste → les deux → rien…
         row.addEventListener("click", () => {
           const states = rev.single ? [[false, false], [true, true]] : [[false, false], [true, false], [false, true], [true, true]];
           const i = states.findIndex(([t, a]) => t === r.titre && a === r.artiste);
           const [t, a] = states[(i + 1) % 4];
-          const rank = r.rank ?? rev.nOk++;
-          const next = ptsFor({ titre: t, artiste: a }, rank);
+          // nouveau rang : dans le groupe d'arrivée (on se place à la fin de ce groupe)
+          const nt = rev.nTier || [0, 0, 0], tier = tierOf({ titre: t, artiste: a });
+          const rank = tier === tierOf(r) ? r.rank : tier ? nt[tier]++ : null;
+          const next = tier ? ptsFor({ titre: t, artiste: a }, rank, rev.single) : 0;
           ctx?.award && ctx.award(r.uid, next - r.pts, () => {
             r.titre = t; r.artiste = a; r.rank = rank; r.pts = next;
             row.className = "bt-row" + (next ? " good" : "");

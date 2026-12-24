@@ -1,6 +1,6 @@
 // Mini-jeu « Qui a dit ça ? » : une réplique culte s'affiche, on tape le film, le personnage ou l'acteur.
 // Essais illimités ; les premiers à trouver marquent le plus.
-import { h, fmt, shuffle } from "../util.js";
+import { h, fmt, shuffle, secs } from "../util.js";
 import { CITATIONS } from "../content.js";
 import { found } from "./blindtest.js";
 
@@ -30,7 +30,7 @@ export default {
     return { n: tries.length, done: i >= 0, good: i >= 0 ? String(tries[i].v).slice(0, 60) : "" };
   },
 
-  score(round, answers) {
+  score(round, answers, ctx) {
     const c = round.secret;
     const res = Object.entries(answers || {}).map(([uid, raw]) => {
       const tries = Array.isArray(raw) ? raw : raw && raw.v !== undefined ? [raw] : Object.values(raw || {});
@@ -43,8 +43,10 @@ export default {
       r.pts = r.good ? RANK[rank] ?? 100 : 0;
       r.rank = r.good ? rank++ : null;
       if (r.pts) points[r.uid] = r.pts;
+      r.t = r.good ? secs(r.at, ctx?.startedAt) : "";
     }
-    return { points, reveal: { film: c.film, perso: (c.perso || []).join(" / "), acteur: (c.acteur || []).join(" / "), list: res, nOk: rank } };
+    const times = Object.fromEntries(res.filter((r) => r.good).map((r) => [r.uid, r.at]));
+    return { points, times, reveal: { film: c.film, perso: (c.perso || []).join(" / "), acteur: (c.acteur || []).join(" / "), list: res, nOk: rank } };
   },
 
   host: {
@@ -63,6 +65,7 @@ export default {
             h("span", { class: "mname" }, ctx?.players?.[r.uid]?.name || "?"),
             h("span", { class: "mval" }, "« " + r.v + " »"),
             h("span", { class: "muted" }, r.n + " essai" + (r.n > 1 ? "s" : "")),
+            h("span", { class: "mtime" }, r.t || ""),
             h("b", { class: "mpts" }, r.good ? "+" + fmt(r.pts) : "✗"));
           // correction par l'animateur
           row.addEventListener("click", () => {

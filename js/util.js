@@ -1,6 +1,13 @@
 export const $ = (sel, root = document) => root.querySelector(sel);
 
 // Crée un élément ; le texte passe toujours par textContent (jamais de HTML venant des joueurs).
+// délai de réponse lisible : « 4,2 s »
+export function secs(at, start) {
+  if (typeof at !== "number" || typeof start !== "number" || at >= Number.MAX_SAFE_INTEGER || at < start) return "";
+  const s = (at - start) / 1000;
+  return (s < 10 ? s.toFixed(1) : String(Math.round(s))).replace(".", ",") + " s";
+}
+
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
